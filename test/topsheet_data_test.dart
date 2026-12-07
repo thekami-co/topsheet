@@ -1,10 +1,33 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:topsheet/data/departments.dart';
+import 'package:topsheet/data/recall_store.dart';
 import 'package:topsheet/db/app_database.dart';
 import 'package:topsheet/models/topsheet_data.dart';
 import 'package:topsheet/pdf/topsheet_pdf.dart';
 
 void main() {
+  test('replaces a library entry without adding a duplicate', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = RecallStore.instance;
+
+    await store.addRecentPdf(path: '/old.pdf', name: 'Old');
+    await store.addRecentPdf(path: '/other.pdf', name: 'Other');
+    final replaced = await store.replaceRecentPdf(
+      oldPath: '/old.pdf',
+      path: '/new.pdf',
+      name: 'Updated',
+      formData: {'exptName': 'Updated'},
+    );
+
+    expect(replaced, isTrue);
+    final entries = await store.recentPdfs();
+    expect(entries, hasLength(2));
+    expect(entries[0]['path'], '/other.pdf');
+    expect(entries[1]['path'], '/new.pdf');
+    expect(entries[1]['name'], 'Updated');
+  });
+
   group('TopsheetData JSON round-trip', () {
     test('preserves every field through toJson/fromJson', () {
       final date = DateTime(2026, 8, 22);

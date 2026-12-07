@@ -160,6 +160,28 @@ class RecallStore {
     return dropped;
   }
 
+  /// Replaces an existing library entry without changing its position.
+  /// Returns false when the original entry no longer exists.
+  Future<bool> replaceRecentPdf({
+    required String oldPath,
+    required String path,
+    required String name,
+    Map<String, dynamic>? formData,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = await recentPdfs();
+    final index = list.indexWhere((entry) => entry['path'] == oldPath);
+    if (index == -1) return false;
+    list[index] = {
+      'path': path,
+      'name': name,
+      'generatedAt': DateTime.now().toIso8601String(),
+      'formData': formData,
+    };
+    await prefs.setString('recentPdfs', jsonEncode(list));
+    return true;
+  }
+
   /// Onboarding: has the user completed the first-run setup flow?
   Future<bool> onboardingComplete() async {
     final prefs = await SharedPreferences.getInstance();

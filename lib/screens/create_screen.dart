@@ -42,8 +42,9 @@ Duration _motion(BuildContext context, Duration full) {
 
 class CreateScreen extends StatefulWidget {
   final Map<String, dynamic>? initialData;
+  final String? existingPdfPath;
 
-  const CreateScreen({super.key, this.initialData});
+  const CreateScreen({super.key, this.initialData, this.existingPdfPath});
 
   @override
   State<CreateScreen> createState() => _CreateScreenState();
@@ -593,7 +594,12 @@ class _CreateScreenState extends State<CreateScreen>
       final displayName = _data.exptName.isEmpty
           ? (_data.subject?.name ?? 'Topsheet')
           : '${_data.exptName} \u2014 ${_data.subject?.name ?? ''}';
-      await _saveToRecents(bytes, displayName.trim(), _draftJson());
+      await _saveToRecents(
+        bytes,
+        displayName.trim(),
+        _draftJson(),
+        replacePath: widget.existingPdfPath,
+      );
       await RecallStore.instance.clearDraft();
       if (!mounted) return;
 
@@ -625,7 +631,8 @@ class _CreateScreenState extends State<CreateScreen>
   Future<void> _saveToRecents(
     Uint8List bytes,
     String name,
-    Map<String, dynamic> formData,
+    Map<String, dynamic> formData, {
+    String? replacePath,
   ) async {
     final dir = await getApplicationDocumentsDirectory();
     final topsheetsDir = Directory(p.join(dir.path, 'topsheets'));
@@ -639,6 +646,21 @@ class _CreateScreenState extends State<CreateScreen>
       ),
     );
     await file.writeAsBytes(bytes);
+    final replaced = replacePath == null
+        ? false
+        : await RecallStore.instance.replaceRecentPdf(
+            oldPath: replacePath,
+            path: file.path,
+            name: name,
+            formData: formData,
+          );
+    if (replaced) {
+      final oldFile = File(replacePath!);
+      if (oldFile.path != file.path && await oldFile.exists()) {
+        await oldFile.delete();
+      }
+      return;
+    }
     final dropped = await RecallStore.instance.addRecentPdf(
       path: file.path,
       name: name,

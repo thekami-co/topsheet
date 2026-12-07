@@ -41,9 +41,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
     });
   }
 
-  Future<void> _openCreate({Map<String, dynamic>? initialData}) async {
+  Future<void> _openCreate({
+    Map<String, dynamic>? initialData,
+    String? existingPdfPath,
+  }) async {
     await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => CreateScreen(initialData: initialData)),
+      MaterialPageRoute(
+        builder: (_) => CreateScreen(
+          initialData: initialData,
+          existingPdfPath: existingPdfPath,
+        ),
+      ),
     );
     _load();
   }
@@ -89,7 +97,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final name = entry['name'] as String? ?? 'Topsheet';
 
     if (action == FileAction.edit) {
-      _openCreate(initialData: entry['formData'] as Map<String, dynamic>?);
+      _openCreate(
+        initialData: entry['formData'] as Map<String, dynamic>?,
+        existingPdfPath: path,
+      );
       return;
     }
     if (action == FileAction.delete) {
