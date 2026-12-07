@@ -32,7 +32,11 @@ void main() {
     test('preserves every field through toJson/fromJson', () {
       final date = DateTime(2026, 8, 22);
       final data = TopsheetData(
-        department: departmentByCode(85),
+        department: const Department(
+          shortName: 'CST',
+          longName: 'Computer Science and Technology',
+          code: 85,
+        ),
         subject: const Subject(
           code: 66651,
           name: 'Computer Networks',
@@ -84,7 +88,11 @@ void main() {
     test('produces a non-empty PDF on a background isolate', () async {
       final bytes = await generateTopsheetPdf(
         TopsheetData(
-          department: btebDepartments.first,
+          department: const Department(
+            shortName: 'CST',
+            longName: 'Computer Science and Technology',
+            code: 85,
+          ),
           exptName: 'Isolate smoke test',
           semester: '1st',
         ),
