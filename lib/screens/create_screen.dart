@@ -18,6 +18,7 @@ import '../models/institute.dart';
 import '../models/topsheet_data.dart';
 import '../pdf/topsheet_pdf.dart';
 import '../services/remote_data_service.dart';
+import '../utils/safe_filename.dart';
 import '../widgets/recall_text_field.dart';
 import '../widgets/searchable_picker.dart';
 import 'package:hugeicons/hugeicons.dart';
@@ -179,17 +180,25 @@ class _CreateScreenState extends State<CreateScreen>
   Future<void> _saveDraft() async {
     final json = _draftJson();
     // Lifecycle transitions fire inactive then paused back-to-back; skip the
-    // duplicate write when nothing changed since the last save.
+    // duplicate write when nothing changed since the last successful save.
     final encoded = jsonEncode(json);
     if (encoded == _lastSavedDraft) return;
-    _lastSavedDraft = encoded;
-    await RecallStore.instance.saveDraft(json);
+    try {
+      await RecallStore.instance.saveDraft(json);
+      _lastSavedDraft = encoded;
+    } catch (_) {
+      // Leave the marker unset so the next lifecycle event can retry.
+    }
   }
 
   Future<void> _restoreDraft() async {
-    final draft = await RecallStore.instance.loadDraft();
-    if (draft == null) return;
-    await _restoreFrom(draft);
+    try {
+      final draft = await RecallStore.instance.loadDraft();
+      if (draft == null) return;
+      await _restoreFrom(draft);
+    } catch (_) {
+      // A malformed draft must never prevent the create screen from opening.
+    }
   }
 
   /// Populates the form from a saved draft OR a recent topsheet's stored
@@ -197,39 +206,46 @@ class _CreateScreenState extends State<CreateScreen>
   /// The subject is looked up in the background so the form never waits
   /// for the network.
   Future<void> _restoreFrom(Map<String, dynamic> draft) async {
-    final deptCode = draft['deptCode'] as int?;
+    final deptCode = _asInt(draft['deptCode']);
     final dept = deptCode == null ? null : departmentByCode(deptCode);
     if (!mounted) return;
     _bulkUpdate = true;
     setState(() {
       if (dept != null) _data.department = dept;
-      _data.semester = draft['semester'] as String? ?? _data.semester;
+      final semester = _asString(draft['semester']);
+      if (semester.isNotEmpty) _data.semester = semester;
       _data.instituteName =
-          draft['instituteName'] as String? ?? _data.instituteName;
+          _asString(draft['instituteName'], fallback: _data.instituteName);
       _data.instituteCode =
-          draft['instituteCode'] as String? ?? _data.instituteCode;
-      _data.instituteAddress =
-          draft['instituteAddress'] as String? ?? _data.instituteAddress;
-      _data.instituteWebsite =
-          draft['instituteWebsite'] as String? ?? _data.instituteWebsite;
-      _exptNoCtrl.text = draft['exptNo'] as String? ?? '';
-      _exptNameCtrl.text = draft['exptName'] as String? ?? '';
-      _studentNameCtrl.text = draft['studentName'] as String? ?? '';
-      _studentIndexCtrl.text = draft['studentIndex'] as String? ?? '';
-      _boardRollCtrl.text = draft['boardRoll'] as String? ?? '';
-      _batchCtrl.text = draft['batch'] as String? ?? '';
-      _teacherNameCtrl.text = draft['teacherName'] as String? ?? '';
-      _teacherRoleCtrl.text = draft['teacherRole'] as String? ?? '';
-      _teacherDeptCtrl.text = draft['teacherDepartment'] as String? ?? '';
-      final dateOfExpt = draft['dateOfExpt'] as String?;
-      if (dateOfExpt != null) _data.dateOfExpt = DateTime.tryParse(dateOfExpt);
-      final submissionDate = draft['submissionDate'] as String?;
-      if (submissionDate != null) {
+          _asString(draft['instituteCode'], fallback: _data.instituteCode);
+      _data.instituteAddress = _asString(
+        draft['instituteAddress'],
+        fallback: _data.instituteAddress,
+      );
+      _data.instituteWebsite = _asString(
+        draft['instituteWebsite'],
+        fallback: _data.instituteWebsite,
+      );
+      _exptNoCtrl.text = _asString(draft['exptNo']);
+      _exptNameCtrl.text = _asString(draft['exptName']);
+      _studentNameCtrl.text = _asString(draft['studentName']);
+      _studentIndexCtrl.text = _asString(draft['studentIndex']);
+      _boardRollCtrl.text = _asString(draft['boardRoll']);
+      _batchCtrl.text = _asString(draft['batch']);
+      _teacherNameCtrl.text = _asString(draft['teacherName']);
+      _teacherRoleCtrl.text = _asString(draft['teacherRole']);
+      _teacherDeptCtrl.text = _asString(draft['teacherDepartment']);
+      final dateOfExpt = _asString(draft['dateOfExpt']);
+      if (dateOfExpt.isNotEmpty) {
+        _data.dateOfExpt = DateTime.tryParse(dateOfExpt);
+      }
+      final submissionDate = _asString(draft['submissionDate']);
+      if (submissionDate.isNotEmpty) {
         _data.submissionDate = DateTime.tryParse(submissionDate);
       }
     });
     _bulkUpdate = false;
-    final subjectCode = draft['subjectCode'] as int?;
+    final subjectCode = _asInt(draft['subjectCode']);
     if (dept != null && subjectCode != null) {
       unawaited(_restoreSubject(dept.code, subjectCode, force: true));
     }
@@ -243,9 +259,14 @@ class _CreateScreenState extends State<CreateScreen>
     int subjectCode, {
     bool force = false,
   }) async {
-    final subjects = await AppDatabase.instance.subjectsForDeptAndSemester(
-      deptCode,
-    );
+    final List<Subject> subjects;
+    try {
+      subjects = await AppDatabase.instance.subjectsForDeptAndSemester(
+        deptCode,
+      );
+    } catch (_) {
+      return;
+    }
     if (!mounted || _data.department?.code != deptCode) return;
     if (!force && _data.subject != null) return;
     for (final s in subjects) {
@@ -566,11 +587,21 @@ class _CreateScreenState extends State<CreateScreen>
       return;
     }
     setState(() => _genState = GenState.generating);
+    final Uint8List bytes;
     try {
-      final bytes = await generateTopsheetPdf(_data);
+      bytes = await generateTopsheetPdf(_data);
+    } catch (_) {
+      if (mounted) _toast("Couldn't create the PDF. Please try again.");
+      if (mounted) setState(() => _genState = GenState.idle);
+      return;
+    }
 
-      // Remember repeat-prone fields so the next topsheet (same batch/teacher,
-      // different experiment) doesn't need retyping.
+    final displayName = _data.exptName.isEmpty
+        ? (_data.subject?.name ?? 'Topsheet')
+        : '${_data.exptName} \u2014 ${_data.subject?.name ?? ''}';
+
+    // These are conveniences and must never hide a successfully generated PDF.
+    try {
       await RecallStore.instance.rememberAll({
         'studentName': _data.studentName,
         'studentIndex': _data.studentIndex,
@@ -590,42 +621,47 @@ class _CreateScreenState extends State<CreateScreen>
         subjectCode: _data.subject!.code,
         semester: _data.semester,
       );
+    } catch (_) {
+      // Suggestions are optional; keep going with the generated document.
+    }
 
-      final displayName = _data.exptName.isEmpty
-          ? (_data.subject?.name ?? 'Topsheet')
-          : '${_data.exptName} \u2014 ${_data.subject?.name ?? ''}';
+    var savedToLibrary = true;
+    try {
       await _saveToRecents(
         bytes,
         displayName.trim(),
         _draftJson(),
         replacePath: widget.existingPdfPath,
       );
-      await RecallStore.instance.clearDraft();
-      if (!mounted) return;
-
-      // Clear per-experiment fields only — teacher/student/dept/batch carry
-      // over to the next topsheet.
-      _exptNoCtrl.clear();
-      _exptNameCtrl.clear();
-      setState(() {
-        _data.exptNo = null;
-        _data.exptName = '';
-        _data.dateOfExpt = null;
-        _data.submissionDate = null;
-      });
-
-      HapticFeedback.mediumImpact();
-      setState(() => _genState = GenState.done);
-      await Future.delayed(const Duration(milliseconds: 900));
-      if (mounted) setState(() => _genState = GenState.idle);
-      if (mounted) await _showPdfSheet(bytes, displayName.trim());
     } catch (_) {
-      if (mounted) _toast("Couldn't create the PDF. Please try again.");
-    } finally {
-      if (mounted && _genState == GenState.generating) {
-        setState(() => _genState = GenState.idle);
-      }
+      savedToLibrary = false;
     }
+    try {
+      await RecallStore.instance.clearDraft();
+    } catch (_) {
+      // A stale draft is recoverable; do not fail the generated PDF.
+    }
+    if (!mounted) return;
+
+    // Clear per-experiment fields only — teacher/student/dept/batch carry
+    // over to the next topsheet.
+    _exptNoCtrl.clear();
+    _exptNameCtrl.clear();
+    setState(() {
+      _data.exptNo = null;
+      _data.exptName = '';
+      _data.dateOfExpt = null;
+      _data.submissionDate = null;
+    });
+
+    if (!savedToLibrary) {
+      _toast("PDF created, but couldn't save it to your library.");
+    }
+    HapticFeedback.mediumImpact();
+    setState(() => _genState = GenState.done);
+    await Future.delayed(const Duration(milliseconds: 900));
+    if (mounted) setState(() => _genState = GenState.idle);
+    if (mounted) await _showPdfSheet(bytes, displayName.trim());
   }
 
   Future<void> _saveToRecents(
@@ -656,9 +692,13 @@ class _CreateScreenState extends State<CreateScreen>
           );
     final oldPath = replacePath;
     if (replaced && oldPath != null) {
-      final oldFile = File(oldPath);
-      if (oldFile.path != file.path && await oldFile.exists()) {
-        await oldFile.delete();
+      try {
+        final oldFile = File(oldPath);
+        if (oldFile.path != file.path && await oldFile.exists()) {
+          await oldFile.delete();
+        }
+      } catch (_) {
+        // The new entry is already saved; a leftover old file is harmless.
       }
       return;
     }
@@ -668,19 +708,16 @@ class _CreateScreenState extends State<CreateScreen>
       formData: formData,
     );
     for (final path in dropped) {
-      final f = File(path);
-      if (await f.exists()) await f.delete();
+      try {
+        final f = File(path);
+        if (await f.exists()) await f.delete();
+      } catch (_) {
+        // Cap cleanup is best-effort; never fail a successfully saved PDF.
+      }
     }
   }
 
-  String _pdfFileNameFor(String name) {
-    final raw = (name.isEmpty ? 'topsheet' : name).toLowerCase();
-    final sanitized = raw
-        .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
-        .replaceAll(RegExp(r'_+'), '_')
-        .replaceAll(RegExp(r'^_|_$'), '');
-    return '${sanitized.isEmpty ? 'topsheet' : sanitized}.pdf';
-  }
+  String _pdfFileNameFor(String name) => safePdfFileName(name);
 
   Future<void> _sharePdf(Uint8List bytes, String name) async {
     await Printing.sharePdf(bytes: bytes, filename: _pdfFileNameFor(name));
@@ -1049,4 +1086,17 @@ class _CreateScreenState extends State<CreateScreen>
       ),
     );
   }
+}
+
+int? _asInt(Object? value) {
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value.trim());
+  return null;
+}
+
+String _asString(Object? value, {String fallback = ''}) {
+  if (value is String) return value;
+  if (value is num || value is bool) return value.toString();
+  return fallback;
 }

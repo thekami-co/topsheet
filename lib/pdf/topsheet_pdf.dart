@@ -26,26 +26,38 @@ Future<pw.Document> buildTopsheetPdf(TopsheetData d) async {
   final doc = pw.Document();
   final df = DateFormat('dd/MM/yyyy');
 
+  // Content sits on a 50pt page margin — the same inner box the original
+  // bordered Container produced (28pt margin + 22pt padding) — while the
+  // frame is painted 22pt outside it, so the cover-page frame keeps its
+  // original position on every page. The table itself must stay a direct
+  // child of MultiPage so it can span pages; wrapping content in a padded
+  // Container is what made long topsheets unbreakable.
   doc.addPage(
-    pw.Page(
-      pageFormat: PdfPageFormat.a4,
-      margin: const pw.EdgeInsets.all(28),
-      build: (context) => pw.Container(
-        decoration: pw.BoxDecoration(border: pw.Border.all(width: 1, color: _line)),
-        padding: const pw.EdgeInsets.all(22),
-        child: pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-          children: [
-            _header(d),
-            pw.SizedBox(height: 16),
-            _deptBanner(d),
-            pw.SizedBox(height: 20),
-            _exptTable(d, df),
-            pw.SizedBox(height: 28),
-            _footer(d),
-          ],
+    pw.MultiPage(
+      pageTheme: pw.PageTheme(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(50),
+        buildBackground: (context) => pw.CustomPaint(
+          size: const PdfPoint(double.infinity, double.infinity),
+          painter: (canvas, size) {
+            canvas
+              ..setColor(_line)
+              ..setLineWidth(1)
+              ..drawRect(-22, -22, size.x + 44, size.y + 44)
+              ..strokePath();
+          },
         ),
       ),
+      crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+      build: (context) => [
+        _header(d),
+        pw.SizedBox(height: 16),
+        _deptBanner(d),
+        pw.SizedBox(height: 20),
+        _exptTable(d, df),
+        pw.SizedBox(height: 28),
+        _footer(d),
+      ],
     ),
   );
 
@@ -59,6 +71,8 @@ pw.Widget _header(TopsheetData d) {
         d.instituteName,
         style: pw.TextStyle(fontSize: 22, fontWeight: pw.FontWeight.bold, color: _ink),
         textAlign: pw.TextAlign.center,
+        maxLines: 4,
+        overflow: pw.TextOverflow.clip,
       ),
   ];
 
@@ -69,6 +83,8 @@ pw.Widget _header(TopsheetData d) {
         '(Institute Code: ${d.instituteCode})',
         style: pw.TextStyle(fontSize: 11, color: _muted),
         textAlign: pw.TextAlign.center,
+        maxLines: 2,
+        overflow: pw.TextOverflow.clip,
       ),
     ]);
   }
@@ -80,6 +96,8 @@ pw.Widget _header(TopsheetData d) {
         d.instituteAddress,
         style: pw.TextStyle(fontSize: 11, color: _muted),
         textAlign: pw.TextAlign.center,
+        maxLines: 4,
+        overflow: pw.TextOverflow.clip,
       ),
     ]);
   }
@@ -89,6 +107,8 @@ pw.Widget _header(TopsheetData d) {
       pw.SizedBox(height: 2),
       pw.RichText(
         textAlign: pw.TextAlign.center,
+        maxLines: 2,
+        overflow: pw.TextOverflow.clip,
         text: pw.TextSpan(
           children: [
             pw.TextSpan(text: 'Web: ', style: pw.TextStyle(fontSize: 11, color: _muted)),
@@ -102,7 +122,12 @@ pw.Widget _header(TopsheetData d) {
     ]);
   }
 
-  return pw.Column(children: children);
+  // The column has to fill the page width so the centered lines stay
+  // centered once this content is laid out by MultiPage.
+  return pw.Column(
+    crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+    children: children,
+  );
 }
 
 pw.Widget _deptBanner(TopsheetData d) => pw.Container(
@@ -117,6 +142,8 @@ pw.Widget _deptBanner(TopsheetData d) => pw.Container(
         'Department of ${d.department?.longName} (${d.department?.code})',
         style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: _primary),
         textAlign: pw.TextAlign.center,
+        maxLines: 2,
+        overflow: pw.TextOverflow.clip,
       ),
     );
 
@@ -140,11 +167,20 @@ pw.Widget _exptTable(TopsheetData d, DateFormat df) {
                 child: pw.Text(
                   r[0],
                   style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: _muted),
+                  maxLines: 2,
+                  overflow: pw.TextOverflow.clip,
                 ),
               ),
               pw.Container(
                 padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                child: pw.Text(r[1], style: pw.TextStyle(fontSize: 11, color: _ink)),
+                child: pw.Text(
+                  r[1],
+                  style: pw.TextStyle(fontSize: 11, color: _ink),
+                  // Keeps a pathological value from becoming taller than a
+                  // whole page, which a table row cannot be split across.
+                  maxLines: 8,
+                  overflow: pw.TextOverflow.clip,
+                ),
               ),
             ]))
         .toList(),
@@ -183,12 +219,21 @@ pw.Widget _footer(TopsheetData d) => pw.Table(
                 pw.SizedBox(height: 60),
                 pw.Text(d.teacherName,
                     style: pw.TextStyle(fontSize: 11, color: _ink, fontWeight: pw.FontWeight.bold),
-                    textAlign: pw.TextAlign.center),
+                    textAlign: pw.TextAlign.center,
+                    maxLines: 8,
+                    overflow: pw.TextOverflow.clip),
                 pw.SizedBox(height: 3),
-                pw.Text(d.teacherRole, style: pw.TextStyle(fontSize: 10, color: _muted), textAlign: pw.TextAlign.center),
+                pw.Text(d.teacherRole,
+                    style: pw.TextStyle(fontSize: 10, color: _muted),
+                    textAlign: pw.TextAlign.center,
+                    maxLines: 3,
+                    overflow: pw.TextOverflow.clip),
                 pw.SizedBox(height: 3),
                 pw.Text('${d.teacherDepartment} Department',
-                    style: pw.TextStyle(fontSize: 10, color: _muted), textAlign: pw.TextAlign.center),
+                    style: pw.TextStyle(fontSize: 10, color: _muted),
+                    textAlign: pw.TextAlign.center,
+                    maxLines: 3,
+                    overflow: pw.TextOverflow.clip),
               ],
             ),
           ),
@@ -199,6 +244,8 @@ pw.Widget _footer(TopsheetData d) => pw.Table(
 pw.Widget _footerLine(String label, String value) => pw.Padding(
       padding: const pw.EdgeInsets.only(bottom: 4),
       child: pw.RichText(
+        maxLines: 4,
+        overflow: pw.TextOverflow.clip,
         text: pw.TextSpan(
           children: [
             pw.TextSpan(text: '$label: ', style: pw.TextStyle(fontSize: 10, color: _muted, fontWeight: pw.FontWeight.bold)),

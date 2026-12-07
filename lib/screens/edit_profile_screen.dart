@@ -183,23 +183,36 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Future<void> _save() async {
     if (!_canSave || _saving) return;
     setState(() => _saving = true);
-    await RecallStore.instance.saveProfile(
-      name: _nameCtrl.text.trim(),
-      studentIndex: _indexCtrl.text.trim(),
-      instituteId: _instituteId!,
-      instituteName: _instituteName!,
-      instituteCode: _instCode,
-      instituteAddress: _instAddress,
-      instituteWebsite: _instWebsite,
-      deptCode: _department!.code,
-      semester: _semester!,
-    );
-    unawaited(AppDatabase.instance.syncSubjects(_department!.code, force: true));
+    try {
+      await RecallStore.instance.saveProfile(
+        name: _nameCtrl.text.trim(),
+        studentIndex: _indexCtrl.text.trim(),
+        instituteId: _instituteId!,
+        instituteName: _instituteName!,
+        instituteCode: _instCode,
+        instituteAddress: _instAddress,
+        instituteWebsite: _instWebsite,
+        deptCode: _department!.code,
+        semester: _semester!,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _toast("Couldn't save your profile. Please try again.");
+      return;
+    }
+    unawaited(_syncSubjects(_department!.code));
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Profile updated')));
+    _toast('Profile updated');
     Navigator.of(context).pop();
+  }
+
+  Future<void> _syncSubjects(int deptCode) async {
+    try {
+      await AppDatabase.instance.syncSubjects(deptCode, force: true);
+    } catch (_) {
+      // The profile is saved; subject refresh is a background convenience.
+    }
   }
 
   Future<void> _confirmDiscard() async {

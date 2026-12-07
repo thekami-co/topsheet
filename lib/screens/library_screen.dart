@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:printing/printing.dart';
 
 import '../data/recall_store.dart';
+import '../utils/safe_filename.dart';
 import 'create_screen.dart';
 import 'library/file_tile.dart';
 import 'library/library_empty_state.dart';
@@ -33,12 +34,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _load() async {
-    final list = await RecallStore.instance.recentPdfs();
-    if (!mounted) return;
-    setState(() {
-      _all = list;
-      _loading = false;
-    });
+    try {
+      final list = await RecallStore.instance.recentPdfs();
+      if (!mounted) return;
+      setState(() {
+        _all = list;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _all = [];
+        _loading = false;
+      });
+      _toast("Couldn't load your library.");
+    }
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _openCreate({
@@ -53,7 +69,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
     );
-    _load();
+    await _load();
   }
 
   Future<void> _openSettings() async {
@@ -93,14 +109,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _onAction(FileAction action, Map<String, dynamic> entry) async {
-    final path = entry['path'] as String;
+    final path = entry['path'];
+    if (path is! String || path.trim().isEmpty) {
+      _toast("This topsheet is missing its file path.");
+      return;
+    }
     final name = entry['name'] as String? ?? 'Topsheet';
 
     if (action == FileAction.edit) {
-      _openCreate(
-        initialData: entry['formData'] as Map<String, dynamic>?,
-        existingPdfPath: path,
-      );
+      final formData = entry['formData'];
+      if (formData is! Map<String, dynamic>) {
+        _toast("This topsheet's saved form is missing, so it can't be edited.");
+        return;
+      }
+      await _openCreate(initialData: formData, existingPdfPath: path);
       return;
     }
     if (action == FileAction.delete) {
@@ -110,23 +132,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
     final bytes = await _readPdf(path);
     if (bytes == null || !mounted) return;
-    switch (action) {
-      case FileAction.open:
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => PdfPreviewPage(bytes: bytes, name: name),
-          ),
-        );
-      case FileAction.share:
-        await Printing.sharePdf(bytes: bytes, filename: '$name.pdf');
-      case FileAction.download:
-        await Printing.layoutPdf(
-          onLayout: (_) async => bytes,
-          name: '$name.pdf',
-          dynamicLayout: false,
-        );
-      default:
-        break;
+    try {
+      switch (action) {
+        case FileAction.open:
+          await Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => PdfPreviewPage(bytes: bytes, name: name),
+            ),
+          );
+        case FileAction.share:
+          await Printing.sharePdf(
+            bytes: bytes,
+            filename: safePdfFileName(name),
+          );
+        case FileAction.download:
+          await Printing.layoutPdf(
+            onLayout: (_) async => bytes,
+            name: safePdfFileName(name),
+            dynamicLayout: false,
+          );
+        default:
+          break;
+      }
+    } catch (_) {
+      if (mounted) _toast("Couldn't open or share this topsheet.");
     }
   }
 
@@ -149,10 +178,33 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
     );
     if (ok != true) return;
-    final file = File(path);
-    if (await file.exists()) await file.delete();
-    await RecallStore.instance.removeRecentPdf(path);
-    _load();
+
+    var fileGone = false;
+    var failed = false;
+    try {
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+      fileGone = true;
+    } catch (_) {
+      failed = true;
+    }
+
+    // Remove the metadata only after the file is gone. If the file could not
+    // be deleted, keeping the entry lets the user retry rather than creating
+    // an invisible orphan.
+    if (fileGone) {
+      try {
+        await RecallStore.instance.removeRecentPdf(path);
+      } catch (_) {
+        failed = true;
+      }
+    }
+
+    await _load();
+    if (!mounted) return;
+    if (failed) {
+      _toast("Couldn't fully delete this topsheet. Please try again.");
+    }
   }
 
   @override

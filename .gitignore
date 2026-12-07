@@ -48,3 +48,5 @@ app.*.map.json
 *.keystore
 keystore_base64.txt
 android/key.properties
+
+plans/TOPSheet_DEEP_AUDIT.txt

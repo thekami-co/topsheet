@@ -128,13 +128,14 @@ class AppDatabase {
 
   Future<bool> _doSync(int deptCode, Duration timeout) async {
     try {
-      final decoded = await RemoteDataService.instance.fetchSubjectsJson(
+      final payload = await RemoteDataService.instance.fetchSubjectsPayload(
         deptCode,
         timeout: timeout,
       );
-      if (decoded == null) return false;
-      final rows = _parseSubjects(decoded, deptCode);
-      if (rows == null) return false;
+      if (payload == null) return false;
+      final rows = _parseSubjects(payload.json, deptCode);
+      // Never let an empty or all-invalid response erase a usable local copy.
+      if (rows == null || rows.isEmpty) return false;
       final db = await database;
       await db.transaction((txn) async {
         await txn.delete('subjects', where: 'deptCode = ?', whereArgs: [deptCode]);
@@ -153,6 +154,11 @@ class AppDatabase {
         }
         await batch.commit(noResult: true);
       });
+      // Cache the exact accepted body, not the pre-validation download.
+      await RemoteDataService.instance.cacheSubjectsPayload(
+        deptCode,
+        payload.raw,
+      );
       _synced.add(deptCode);
       _subjectsCache.removeWhere((key, _) => key.startsWith('$deptCode-'));
       return true;

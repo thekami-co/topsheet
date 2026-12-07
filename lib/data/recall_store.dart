@@ -15,8 +15,14 @@ class RecallStore {
   Future<List<String>> suggestionsFor(String field) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('recall_$field');
-    if (raw == null) return [];
-    return (jsonDecode(raw) as List).cast<String>();
+    final values = _decodeList(raw);
+    if (values == null) return [];
+    return values
+        .whereType<String>()
+        .map((value) => value.trim())
+        .where((value) => value.isNotEmpty)
+        .take(_maxSuggestions)
+        .toList();
   }
 
   Future<void> remember(String field, String value) {
@@ -35,8 +41,8 @@ class RecallStore {
       if (value.isEmpty) continue;
       final key = 'recall_${entry.key}';
       final raw = prefs.getString(key);
-      final existing =
-          raw == null ? <String>[] : (jsonDecode(raw) as List).cast<String>();
+      final existing = _decodeList(raw)?.whereType<String>().toList() ??
+          <String>[];
       existing.remove(value);
       existing.insert(0, value);
       if (existing.length > _maxSuggestions) existing.removeLast();
@@ -89,9 +95,7 @@ class RecallStore {
 
   Future<Map<String, dynamic>?> loadDraft() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString('draft');
-    if (raw == null) return null;
-    return jsonDecode(raw) as Map<String, dynamic>;
+    return _decodeMap(prefs.getString('draft'));
   }
 
   Future<void> clearDraft() async {
@@ -105,8 +109,8 @@ class RecallStore {
     final key = name.trim().toLowerCase();
     if (key.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString('studentProfiles');
-    final all = raw == null ? <String, dynamic>{} : jsonDecode(raw) as Map<String, dynamic>;
+    final all = _decodeMap(prefs.getString('studentProfiles')) ??
+        <String, dynamic>{};
     all[key] = fields;
     await prefs.setString('studentProfiles', jsonEncode(all));
   }
@@ -115,11 +119,14 @@ class RecallStore {
     final key = name.trim().toLowerCase();
     if (key.isEmpty) return null;
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString('studentProfiles');
-    if (raw == null) return null;
-    final all = jsonDecode(raw) as Map<String, dynamic>;
-    final entry = all[key] as Map<String, dynamic>?;
-    return entry?.cast<String, String>();
+    final all = _decodeMap(prefs.getString('studentProfiles'));
+    if (all == null) return null;
+    final entry = _asMap(all[key]);
+    if (entry == null) return null;
+    return {
+      for (final field in entry.entries)
+        if (field.value is String) field.key: field.value as String,
+    };
   }
 
   // Practically unlimited for a personal-use app — this is a library now,
@@ -132,9 +139,25 @@ class RecallStore {
   /// for editing, not just viewed/shared.
   Future<List<Map<String, dynamic>>> recentPdfs() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString('recentPdfs');
-    if (raw == null) return [];
-    return (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
+    final values = _decodeList(prefs.getString('recentPdfs'));
+    if (values == null) return [];
+    final entries = <Map<String, dynamic>>[];
+    for (final value in values) {
+      final entry = _asMap(value);
+      if (entry == null) continue;
+      final path = entry['path'];
+      if (path is! String || path.trim().isEmpty) continue;
+      final name = entry['name'];
+      final generatedAt = entry['generatedAt'];
+      final formData = _asMap(entry['formData']);
+      entries.add({
+        'path': path,
+        'name': name is String && name.trim().isNotEmpty ? name : 'Topsheet',
+        'generatedAt': generatedAt is String ? generatedAt : null,
+        if (formData != null) 'formData': formData,
+      });
+    }
+    return entries;
   }
 
   /// Records a newly-saved PDF and returns the paths of any entries dropped
@@ -256,5 +279,36 @@ class RecallStore {
     final list = await recentPdfs();
     list.removeWhere((e) => e['path'] == path);
     await prefs.setString('recentPdfs', jsonEncode(list));
+  }
+}
+
+Map<String, dynamic>? _asMap(Object? value) {
+  if (value is Map<String, dynamic>) return value;
+  if (value is Map) {
+    try {
+      return Map<String, dynamic>.from(value);
+    } catch (_) {
+      return null;
+    }
+  }
+  return null;
+}
+
+List<dynamic>? _decodeList(String? raw) {
+  if (raw == null) return null;
+  try {
+    final value = jsonDecode(raw);
+    return value is List ? value : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+Map<String, dynamic>? _decodeMap(String? raw) {
+  if (raw == null) return null;
+  try {
+    return _asMap(jsonDecode(raw));
+  } catch (_) {
+    return null;
   }
 }

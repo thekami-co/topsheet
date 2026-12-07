@@ -79,11 +79,20 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       if (id != null) {
         final match = list.where((i) => i.id == id);
         if (match.isNotEmpty) {
-          _selectedInstitute = match.first;
+          final updated = match.first;
+          _selectedInstitute = updated;
+          // A refresh can keep the institute but remove the chosen
+          // department. Never let that stale pair reach the profile.
+          final dept = _selectedDept;
+          if (dept != null && !updated.departments.contains(dept.code)) {
+            _selectedDept = null;
+          }
         } else {
           _selectedInstitute = null;
           _selectedDept = null;
         }
+      } else {
+        _selectedDept = null;
       }
     });
   }
@@ -107,6 +116,21 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       _institutesFailed = false;
     });
     await _loadInstitutes();
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _syncSubjects(int deptCode) async {
+    try {
+      await AppDatabase.instance.syncSubjects(deptCode, force: true);
+    } catch (_) {
+      // Subject download is a background convenience; profile save already
+      // succeeded and must not be rolled back for it.
+    }
   }
 
   bool get _isWelcome => _step == 0;
@@ -192,9 +216,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       semester: _selectedSemester ?? '',
     );
     // Downloads keep running in the background after this screen is gone.
-    if (dept != null) {
-      unawaited(AppDatabase.instance.syncSubjects(dept.code, force: true));
-    }
+    if (dept != null) unawaited(_syncSubjects(dept.code));
   }
 
   void _openLibrary() {
@@ -211,18 +233,33 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     final nothingEntered = _nameCtrl.text.trim().isEmpty &&
         _indexCtrl.text.trim().isEmpty &&
         _selectedInstitute == null;
-    if (nothingEntered) {
-      await RecallStore.instance.skipOnboarding();
-    } else {
-      await _persist();
+    try {
+      if (nothingEntered) {
+        await RecallStore.instance.skipOnboarding();
+      } else {
+        await _persist();
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _toast("Couldn't save your profile. Please try again.");
+      return;
     }
     if (!mounted) return;
     _openLibrary();
   }
 
   Future<void> _finish() async {
+    if (_saving) return;
     setState(() => _saving = true);
-    await _persist();
+    try {
+      await _persist();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _toast("Couldn't save your profile. Please try again.");
+      return;
+    }
     if (!mounted) return;
     _openLibrary();
   }

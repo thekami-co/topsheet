@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:printing/printing.dart';
 
+import '../../utils/safe_filename.dart';
+
 class PdfPreviewPage extends StatelessWidget {
   final Uint8List bytes;
   final String name;
@@ -19,17 +21,39 @@ class PdfPreviewPage extends StatelessWidget {
         actions: [
           IconButton(
             tooltip: 'Share',
-            onPressed: () =>
-                Printing.sharePdf(bytes: bytes, filename: '$name.pdf'),
+            onPressed: () async {
+              try {
+                await Printing.sharePdf(
+                  bytes: bytes,
+                  filename: safePdfFileName(name),
+                );
+              } catch (_) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text("Couldn't share this PDF.")),
+                  );
+                }
+              }
+            },
             icon: HugeIcon(icon: HugeIcons.strokeRoundedShare01),
           ),
           IconButton(
             tooltip: 'Download',
-            onPressed: () => Printing.layoutPdf(
-              onLayout: (_) async => bytes,
-              name: '$name.pdf',
-              dynamicLayout: false,
-            ),
+            onPressed: () async {
+              try {
+                await Printing.layoutPdf(
+                  onLayout: (_) async => bytes,
+                  name: safePdfFileName(name),
+                  dynamicLayout: false,
+                );
+              } catch (_) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text("Couldn't save this PDF.")),
+                  );
+                }
+              }
+            },
             icon: HugeIcon(icon: HugeIcons.strokeRoundedDownload01),
           ),
         ],
@@ -60,7 +84,7 @@ class PdfPreviewPage extends StatelessWidget {
         loadingWidget: const Center(child: CircularProgressIndicator()),
         allowSharing: false,
         allowPrinting: false,
-        pdfFileName: '$name.pdf',
+        pdfFileName: safePdfFileName(name),
       ),
     );
   }

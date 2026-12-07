@@ -57,15 +57,24 @@ class RemoteDataService {
 
   Future<void> _doRefresh() async {
     final results = await Future.wait([
-      _download(_departmentsUrl, _departmentsKey, _timeout),
-      _download(_institutesUrl, _institutesKey, _timeout),
+      _download(_departmentsUrl, _timeout),
+      _download(_institutesUrl, _timeout),
     ]);
     final depts = results[0];
     final inst = results[1];
+    var applied = false;
     // Departments first: institutes use them to order their own lists.
-    if (depts != null) _applyDepartments(depts);
-    if (inst != null) _applyInstitutes(inst);
-    if (depts != null || inst != null) _lastLive = DateTime.now();
+    // Cache only after validation succeeds so a malformed response cannot
+    // replace a previously valid offline copy.
+    if (depts != null && _applyDepartments(depts)) {
+      await _writeCache(_departmentsKey, depts);
+      applied = true;
+    }
+    if (inst != null && _applyInstitutes(inst)) {
+      await _writeCache(_institutesKey, inst);
+      applied = true;
+    }
+    if (applied) _lastLive = DateTime.now();
   }
 
   void _refreshIfDue() {
@@ -109,28 +118,41 @@ class RemoteDataService {
       return current;
     }
     // Nothing saved yet (first launch): wait for the live download.
+    // Institutes and departments are independent: a department failure must
+    // not discard a successfully downloaded institute list.
     await refresh();
-    if (!DepartmentRegistry.isLoaded) return null;
     return institutes.value;
   }
 
   /// Raw decoded JSON of `subjects/<deptCode>.json`: live when online,
-  /// otherwise the saved copy, otherwise null.
-  Future<Object?> fetchSubjectsJson(
+  /// otherwise the saved copy, otherwise null. The raw body is returned too,
+  /// so the caller can cache it only after semantic validation succeeds.
+  Future<({Object? json, String raw})?> fetchSubjectsPayload(
     int deptCode, {
     Duration timeout = _timeout,
   }) async {
     final key = 'cache_subjects_$deptCode';
     final live = await _download(
       '$_baseUrl/subjects/$deptCode.json',
-      key,
       timeout,
     );
-    if (live != null) return _decode(live);
+    if (live != null) {
+      final decoded = _decode(live);
+      if (_hasUsablePayload(decoded)) {
+        return (json: decoded, raw: live);
+      }
+    }
     final prefs = await SharedPreferences.getInstance();
     final saved = _validCached(prefs.getString(key));
-    return saved == null ? null : _decode(saved);
+    if (saved == null) return null;
+    final decoded = _decode(saved);
+    if (!_hasUsablePayload(decoded)) return null;
+    return (json: decoded, raw: saved);
   }
+
+  /// Stores a subjects payload only after AppDatabase has accepted it.
+  Future<void> cacheSubjectsPayload(int deptCode, String raw) =>
+      _writeCache('cache_subjects_$deptCode', raw);
 
   bool _applyDepartments(String body) {
     final decoded = _decode(body);
@@ -152,9 +174,12 @@ class RemoteDataService {
     return true;
   }
 
-  void _applyInstitutes(String body) {
+  bool _applyInstitutes(String body) {
     final list = _institutesFrom(body);
-    if (list != null) institutes.value = list;
+    // An all-malformed or empty response must not erase the last good list.
+    if (list == null || list.isEmpty) return false;
+    institutes.value = list;
+    return true;
   }
 
   /// Parses, validates and sorts an institutes JSON body.
@@ -182,25 +207,35 @@ class RemoteDataService {
     return out;
   }
 
-  /// One request. On success the body is saved on the phone and returned.
-  /// Any failure (no network, timeout, bad status, bad JSON) returns null.
-  Future<String?> _download(
-    String url,
-    String cacheKey,
-    Duration timeout,
-  ) async {
+  /// One request. On success the raw body is returned; caching is a separate,
+  /// post-validation step. Any failure (no network, timeout, bad status, bad
+  /// JSON) returns null.
+  Future<String?> _download(String url, Duration timeout) async {
     try {
       final response = await _client.get(Uri.parse(url)).timeout(timeout);
       if (response.statusCode != 200) return null;
       final body = utf8.decode(response.bodyBytes);
       final decoded = _decode(body);
       if (decoded is! List && decoded is! Map) return null;
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(cacheKey, body);
       return body;
     } catch (_) {
       return null;
     }
+  }
+
+  Future<void> _writeCache(String key, String body) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(key, body);
+    } catch (_) {
+      // Cache writes are best-effort; the in-memory copy is still valid.
+    }
+  }
+
+  bool _hasUsablePayload(Object? decoded) {
+    if (decoded is List) return decoded.isNotEmpty;
+    if (decoded is Map) return decoded.isNotEmpty;
+    return false;
   }
 
   String? _validCached(String? raw) {

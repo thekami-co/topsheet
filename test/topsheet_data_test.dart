@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:topsheet/data/departments.dart';
@@ -5,6 +7,7 @@ import 'package:topsheet/data/recall_store.dart';
 import 'package:topsheet/db/app_database.dart';
 import 'package:topsheet/models/topsheet_data.dart';
 import 'package:topsheet/pdf/topsheet_pdf.dart';
+import 'package:topsheet/utils/safe_filename.dart';
 
 void main() {
   test('replaces a library entry without adding a duplicate', () async {
@@ -26,6 +29,46 @@ void main() {
     expect(entries[0]['path'], '/other.pdf');
     expect(entries[1]['path'], '/new.pdf');
     expect(entries[1]['name'], 'Updated');
+  });
+
+  test('ignores malformed persisted library entries', () async {
+    SharedPreferences.setMockInitialValues({
+      'recentPdfs': jsonEncode([
+        {
+          'path': '/valid.pdf',
+          'name': 'Valid',
+          'generatedAt': '2026-08-22T10:00:00.000',
+          'formData': {'exptName': 'Valid'},
+        },
+        {'path': 7},
+        'not a map',
+        {'name': 'missing path'},
+      ]),
+    });
+
+    final entries = await RecallStore.instance.recentPdfs();
+    expect(entries, hasLength(1));
+    expect(entries.single['path'], '/valid.pdf');
+    expect(entries.single['name'], 'Valid');
+  });
+
+  test('ignores malformed drafts and suggestions', () async {
+    SharedPreferences.setMockInitialValues({
+      'draft': '{not valid json',
+      'recall_teacherName': jsonEncode([1, null, ' Teacher ', '']),
+    });
+
+    expect(await RecallStore.instance.loadDraft(), isNull);
+    expect(await RecallStore.instance.suggestionsFor('teacherName'), ['Teacher']);
+  });
+
+  test('sanitizes filenames for share and download', () {
+    final name = safePdfFileName('A/B:C*D"?');
+    expect(name, endsWith('.pdf'));
+    expect(name, isNot(contains('/')));
+    expect(name, isNot(contains(':')));
+    expect(name, isNot(contains('*')));
+    expect(safePdfFileName(''), 'topsheet.pdf');
   });
 
   group('TopsheetData JSON round-trip', () {
@@ -99,6 +142,41 @@ void main() {
       );
       expect(bytes, isNotEmpty);
       expect(bytes.sublist(0, 4), equals([0x25, 0x50, 0x44, 0x46])); // %PDF
+    });
+
+    test('handles long content without a layout failure', () async {
+      final long = List.filled(220, 'Long content').join(' ');
+      final bytes = await generateTopsheetPdf(
+        TopsheetData(
+          department: const Department(
+            shortName: 'CST',
+            longName: 'Computer Science and Technology',
+            code: 85,
+          ),
+          subject: const Subject(
+            code: 66651,
+            name: 'Computer Networks',
+            deptCode: 85,
+            semester: 5,
+          ),
+          exptNo: 1,
+          exptName: long,
+          dateOfExpt: DateTime(2026, 8, 22),
+          submissionDate: DateTime(2026, 8, 29),
+          studentName: long,
+          studentIndex: '123456',
+          boardRoll: 654321,
+          semester: '5th',
+          batch: '2022-CST-A',
+          teacherName: long,
+          teacherRole: 'Assistant Professor',
+          teacherDepartment: 'CST',
+          instituteName: long,
+          instituteAddress: long,
+          instituteWebsite: long,
+        ),
+      );
+      expect(bytes, isNotEmpty);
     });
   });
 }
