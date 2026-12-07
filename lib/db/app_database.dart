@@ -99,7 +99,8 @@ class AppDatabase {
     return list;
   }
 
-  /// Downloads `subjects/<deptCode>.json` and upserts it into the local DB.
+  /// Downloads `subjects/<deptCode>.json` and replaces that department's
+  /// local rows with the validated dataset.
   /// Returns true if rows were stored.
   Future<bool> syncSubjects(
     int deptCode, {
@@ -133,22 +134,25 @@ class AppDatabase {
       );
       if (decoded == null) return false;
       final rows = _parseSubjects(decoded, deptCode);
-      if (rows.isEmpty) return false;
+      if (rows == null) return false;
       final db = await database;
-      final batch = db.batch();
-      for (final s in rows) {
-        batch.insert(
-          'subjects',
-          {
-            'code': s.code,
-            'name': s.name,
-            'deptCode': s.deptCode,
-            'semester': s.semester,
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      }
-      await batch.commit(noResult: true);
+      await db.transaction((txn) async {
+        await txn.delete('subjects', where: 'deptCode = ?', whereArgs: [deptCode]);
+        final batch = txn.batch();
+        for (final s in rows) {
+          batch.insert(
+            'subjects',
+            {
+              'code': s.code,
+              'name': s.name,
+              'deptCode': s.deptCode,
+              'semester': s.semester,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+        await batch.commit(noResult: true);
+      });
       _synced.add(deptCode);
       _subjectsCache.removeWhere((key, _) => key.startsWith('$deptCode-'));
       return true;
@@ -186,10 +190,12 @@ int? _asInt(Object? v) {
 
 /// Accepts a list of rows, `{"subjects": [...]}`, or `{"1": [...], "2": [...]}`
 /// (semester → rows). Rows that can't be read are skipped.
-List<Subject> _parseSubjects(Object? decoded, int deptCode) {
+List<Subject>? _parseSubjects(Object? decoded, int deptCode) {
   final out = <Subject>[];
+  var rowCount = 0;
 
   void addRow(Object? row, [int? fallbackSemester]) {
+    rowCount++;
     if (row is! Map) return;
     final code = _asInt(row['code'] ?? row['subjectCode']);
     final name = row['name'] ?? row['subjectName'] ?? row['title'];
@@ -214,14 +220,19 @@ List<Subject> _parseSubjects(Object? decoded, int deptCode) {
       addRow(r);
     }
   } else if (root is Map) {
+    var validShape = true;
     root.forEach((key, value) {
       final sem = _asInt(key);
-      if (value is List) {
-        for (final r in value) {
-          addRow(r, sem);
-        }
+      if (sem == null || value is! List) {
+        validShape = false;
+        return;
       }
+      for (final r in value) addRow(r, sem);
     });
+    if (!validShape) return null;
+  } else {
+    return null;
   }
+  if (rowCount > 0 && out.isEmpty) return null;
   return out;
 }
