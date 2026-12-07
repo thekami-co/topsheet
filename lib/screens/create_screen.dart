@@ -633,7 +633,7 @@ class _CreateScreenState extends State<CreateScreen>
     String name,
     Map<String, dynamic> formData, {
     String? replacePath,
-  ) async {
+  }) async {
     final dir = await getApplicationDocumentsDirectory();
     final topsheetsDir = Directory(p.join(dir.path, 'topsheets'));
     if (!await topsheetsDir.exists()) {
@@ -654,8 +654,9 @@ class _CreateScreenState extends State<CreateScreen>
             name: name,
             formData: formData,
           );
-    if (replaced) {
-      final oldFile = File(replacePath!);
+    final oldPath = replacePath;
+    if (replaced && oldPath != null) {
+      final oldFile = File(oldPath);
       if (oldFile.path != file.path && await oldFile.exists()) {
         await oldFile.delete();
       }
