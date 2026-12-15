@@ -52,7 +52,8 @@ void main() {
     final joinIcon = find.descendant(
       of: find.byWidgetPredicate((widget) => widget is FilledButton),
       matching: find.byWidgetPredicate(
-        (widget) => widget is FaIcon && widget.icon == FontAwesomeIcons.discord,
+        (widget) =>
+            widget is FaIcon && widget.icon == FontAwesomeIcons.discord.data,
       ),
     );
     expect(joinIcon, findsOneWidget);
