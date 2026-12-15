@@ -20,6 +20,10 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Resolve public version
+        id: version
+        run: bash scripts/release_version.sh >> "$GITHUB_OUTPUT"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -52,22 +56,6 @@ jobs:
           storeFile=release.keystore
           PROPS
 
-      - name: Read public version from pubspec
-        id: version
-        run: |
-          VERSION=$(awk '/^version:/ {print $2}' pubspec.yaml)
-          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.[0-9]$ ]]; then
-            echo "Expected a public version such as 1.0.2 (patch 0–9), with no build suffix."
-            exit 1
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if git show-ref --verify --quiet "refs/tags/v$VERSION"; then
-            echo "v$VERSION already exists; building artifacts without republishing."
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Compute versionCode (monotonic across all workflows/branches)
         id: code
         run: |
@@ -82,7 +70,10 @@ jobs:
             --build-number=${{ steps.code.outputs.code }}
 
       - name: Build debug APK
-        run: flutter build apk --debug
+        run: |
+          flutter build apk --debug \
+            --build-name=${{ steps.version.outputs.version }} \
+            --build-number=${{ steps.code.outputs.code }}
 
       - name: Build release AAB (App Bundle)
         run: |
