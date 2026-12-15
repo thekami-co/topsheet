@@ -133,7 +133,7 @@ class _SocialLink extends StatelessWidget {
     this.subtitle,
   });
 
-  final IconData icon;
+  final FaIconData icon;
   final String title;
   final String url;
   final String? subtitle;
