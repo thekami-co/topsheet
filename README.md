@@ -103,14 +103,14 @@ Issues and pull requests are welcome.
 
 ## Privacy
 
-No account, no ads, no analytics. What you type and the PDFs you make stay on your device. The only network use is loading the subject data, and Google Fonts (Inter) on the first run on some devices. Full details in the [Privacy Policy](https://blog.thekami.tech/posts/topsheet-privacy-policy/).
+No account, no ads, no analytics. What you type and the PDFs you make stay on your device. The app uses the network to load course data, check for app updates, and fetch public server stats from Discord while the Social screen is open. Full details in the [Privacy Policy](https://blog.thekami.tech/posts/topsheet-privacy-policy/).
 
 ## Community
 
 | Platform | Link |
 | --- | --- |
 | Discord | [Join the Thekami community](https://www.thekami.tech/discord/) |
-| Instagram | [@thekami_official](https://www.instagram.com/thekami_official) |
+| Instagram | [@thekami.tech](https://www.instagram.com/thekami.tech/) |
 | LinkedIn | [Thekami](https://www.linkedin.com/company/thekamiofficial) |
 | Facebook | [thekamidev](https://www.facebook.com/thekamidev/) |
 | GitHub | [thekami-dev](https://github.com/thekami-dev) |
