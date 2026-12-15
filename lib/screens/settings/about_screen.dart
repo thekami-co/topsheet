@@ -34,9 +34,7 @@ class _AboutScreenState extends State<AboutScreen> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final version = _info != null
-        ? 'Version ${_info!.version} (${_info!.buildNumber})'
-        : '';
+    final version = _info?.version;
     final notPlayStore = _isPlayStore == false;
 
     return SettingsPage(
@@ -62,13 +60,15 @@ class _AboutScreenState extends State<AboutScreen> {
               ),
               const SizedBox(height: 16),
               Text('Topsheet', style: textTheme.headlineSmall),
-              const SizedBox(height: 4),
-              Text(
-                version,
-                style: textTheme.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
+              if (version != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Version $version',
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
-              ),
+              ],
               const SizedBox(height: 16),
               Text(
                 'Generate clean, share-ready practical sheets for course '

@@ -68,7 +68,6 @@ class _SocialScreenState extends State<SocialScreen>
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     return SettingsPage(
       title: 'Social',
       children: [
@@ -84,36 +83,28 @@ class _SocialScreenState extends State<SocialScreen>
                     stats: _stats,
                     onJoin: () => openLink(context, kDiscord),
                   ),
-                  const SettingsSection('Other socials'),
-                  Material(
-                    color: colors.surfaceContainerLow,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      side: BorderSide(color: colors.outlineVariant),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(
-                      children: [
-                        _SocialLink(
-                          icon: FontAwesomeIcons.instagram,
-                          title: 'Instagram',
-                          subtitle: '@thekami.tech',
-                          url: kInstagram,
-                        ),
-                        const Divider(height: 1, indent: 16, endIndent: 16),
-                        _SocialLink(
-                          icon: FontAwesomeIcons.facebook,
-                          title: 'Facebook',
-                          url: kFacebook,
-                        ),
-                        const Divider(height: 1, indent: 16, endIndent: 16),
-                        _SocialLink(
-                          icon: FontAwesomeIcons.linkedinIn,
-                          title: 'LinkedIn',
-                          url: kLinkedIn,
-                        ),
-                      ],
-                    ),
+                  const SizedBox(height: 16),
+                  const Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      _SocialLink(
+                        FontAwesomeIcons.instagram,
+                        'Instagram',
+                        kInstagram,
+                      ),
+                      _SocialLink(
+                        FontAwesomeIcons.facebook,
+                        'Facebook',
+                        kFacebook,
+                      ),
+                      _SocialLink(
+                        FontAwesomeIcons.linkedinIn,
+                        'LinkedIn',
+                        kLinkedIn,
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -126,27 +117,18 @@ class _SocialScreenState extends State<SocialScreen>
 }
 
 class _SocialLink extends StatelessWidget {
-  const _SocialLink({
-    required this.icon,
-    required this.title,
-    required this.url,
-    this.subtitle,
-  });
+  const _SocialLink(this.icon, this.title, this.url);
 
   final FaIconData icon;
   final String title;
   final String url;
-  final String? subtitle;
 
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.onSurfaceVariant;
-    return ListTile(
-      leading: FaIcon(icon, size: 20, color: color),
-      title: Text(title),
-      subtitle: subtitle == null ? null : Text(subtitle!),
-      trailing: Icon(Icons.arrow_outward_rounded, size: 18, color: color),
-      onTap: () => openLink(context, url),
+    return IconButton.outlined(
+      icon: FaIcon(icon, size: 22),
+      tooltip: title,
+      onPressed: () => openLink(context, url),
     );
   }
 }

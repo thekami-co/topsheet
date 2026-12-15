@@ -19,14 +19,12 @@ class GithubAsset {
 class GithubRelease {
   const GithubRelease({
     required this.version,
-    required this.tag,
     required this.notes,
     required this.releaseUrl,
     required this.assets,
   });
 
   final SemanticVersion version;
-  final String tag;
   final String notes;
   final String releaseUrl;
   final List<GithubAsset> assets;
@@ -42,8 +40,6 @@ class AvailableUpdate {
     this.releaseUrl,
     this.assets = const [],
     this.newVersionCode,
-    this.githubRun,
-    this.currentGithubRun,
   });
 
   final UpdateChannel channel;
@@ -56,22 +52,12 @@ class AvailableUpdate {
   final String? releaseUrl;
   final List<GithubAsset> assets;
   final int? newVersionCode;
-  final int? githubRun;
-  final int? currentGithubRun;
-
-  String get githubReleaseKey =>
-      githubRun == null ? newVersion : '$newVersion-$githubRun';
-  String get currentVersionLabel => currentGithubRun == null
-      ? currentVersion
-      : '$currentVersion (build $currentGithubRun)';
-  String get newVersionLabel =>
-      githubRun == null ? newVersion : '$newVersion (build $githubRun)';
 
   bool get hasNotes => notes.trim().isNotEmpty;
 
   /// Identifies one notification within the current app session, so the
   /// same update can never open two dialogs.
   String get sessionKey => channel == UpdateChannel.github
-      ? 'github:$githubReleaseKey'
+      ? 'github:$newVersion'
       : 'play:$newVersionCode';
 }

@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -48,11 +52,21 @@ jobs:
           storeFile=release.keystore
           PROPS
 
-      - name: Read version name from pubspec
+      - name: Read public version from pubspec
         id: version
         run: |
-          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          VERSION=$(awk '/^version:/ {print $2}' pubspec.yaml)
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.[0-9]$ ]]; then
+            echo "Expected a public version such as 1.0.2 (patch 0–9), with no build suffix."
+            exit 1
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if git show-ref --verify --quiet "refs/tags/v$VERSION"; then
+            echo "v$VERSION already exists; building artifacts without republishing."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Compute versionCode (monotonic across all workflows/branches)
         id: code
@@ -64,7 +78,6 @@ jobs:
         run: |
           flutter build apk --release --split-per-abi --obfuscate \
             --split-debug-info=build/debug-info \
-            --dart-define=GITHUB_RELEASE_RUN=${{ github.run_number }} \
             --build-name=${{ steps.version.outputs.version }} \
             --build-number=${{ steps.code.outputs.code }}
 
@@ -79,10 +92,12 @@ jobs:
             --build-number=${{ steps.code.outputs.code }}
 
       - name: Create GitHub Release
+        if: github.ref == 'refs/heads/main' && steps.version.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.version.outputs.version }}-${{ github.run_number }}
-          name: topsheet v${{ steps.version.outputs.version }} (build ${{ github.run_number }})
+          tag_name: v${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Topsheet v${{ steps.version.outputs.version }}
           files: |
             build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
             build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
@@ -93,7 +108,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: topsheet-builds-${{ github.run_number }}
+          name: topsheet-${{ steps.version.outputs.version }}
           path: |
             build/app/outputs/flutter-apk/app-debug.apk
             build/app/outputs/flutter-apk/app-arm64-v8a-release.apk

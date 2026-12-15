@@ -26,12 +26,8 @@ class DiscordServerCard extends StatelessWidget {
       child: FaIcon(FontAwesomeIcons.discord, color: colors.primary, size: 28),
     );
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: colors.outlineVariant),
-      ),
+    return Card.outlined(
+      margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -113,16 +109,13 @@ class DiscordServerCard extends StatelessWidget {
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
-                icon: const Icon(Icons.arrow_outward_rounded, size: 18),
+                icon: const FaIcon(FontAwesomeIcons.discord, size: 18),
                 label: const Text('Join Server'),
                 onPressed: onJoin,
                 style: FilledButton.styleFrom(
                   backgroundColor: joinGreen,
                   foregroundColor: Colors.white,
                   minimumSize: const Size(0, 48),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
                 ),
               ),
             ),

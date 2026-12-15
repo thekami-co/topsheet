@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:topsheet/screens/settings/discord_server_card.dart';
 import 'package:topsheet/services/discord_server_service.dart';
 
@@ -27,6 +28,7 @@ void main() {
       ),
     );
     expect(find.text('TheKami'), findsOneWidget);
+    expect(find.byType(Card), findsOneWidget);
     expect(find.text('122 members', findRichText: true), findsOneWidget);
     expect(find.text('9 online', findRichText: true), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -47,6 +49,13 @@ void main() {
       ),
     );
     expect(find.text('Live stats unavailable'), findsOneWidget);
+    final joinIcon = find.descendant(
+      of: find.byWidgetPredicate((widget) => widget is FilledButton),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is FaIcon && widget.icon == FontAwesomeIcons.discord,
+      ),
+    );
+    expect(joinIcon, findsOneWidget);
     await tester.tap(find.text('Join Server'));
     expect(joined, isTrue);
   });

@@ -82,6 +82,11 @@ flutter build apk --release
 flutter build appbundle --release
 ```
 
+Public versions come from `pubspec.yaml`, without a build suffix. To prepare a
+new release, run `bash scripts/bump_version.sh` (for example, `1.0.9` becomes
+`1.1.0`). On `main`, GitHub Actions publishes the new version once; later pushes
+with the same version still build APK artifacts without overwriting the release.
+
 ## Download
 
 | Where | Link |

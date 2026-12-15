@@ -13,11 +13,7 @@ import 'package:topsheet/services/update/update_service.dart';
 import 'package:topsheet/services/update/version.dart';
 
 class _FakePlay implements PlayUpdateClient {
-  _FakePlay({
-    this.status,
-    this.error,
-    this.startResult = true,
-  });
+  _FakePlay({this.status, this.error, this.startResult = true});
 
   PlayUpdateStatus? status;
   Object? error;
@@ -45,7 +41,7 @@ class _FakePlay implements PlayUpdateClient {
 }
 
 String _releaseJson({
-  String tag = 'v1.0.2-5',
+  String tag = 'v1.0.2',
   String body = 'Bug fixes and improvements.',
   bool draft = false,
   bool prerelease = false,
@@ -124,6 +120,13 @@ void main() {
       expect(release, installed);
     });
 
+    test('minor rollover is newer than the previous patch', () {
+      expect(
+        SemanticVersion.parse('v1.1.0')!.isNewerThan(SemanticVersion(1, 0, 9)),
+        isTrue,
+      );
+    });
+
     test('rejects prereleases and invalid tags', () {
       expect(SemanticVersion.parse('v1.0.2-beta.1'), isNull);
       expect(SemanticVersion.parse('v1.0.2-rc1'), isNull);
@@ -142,20 +145,12 @@ void main() {
       expect(await service.check(force: true), isNull);
     });
 
-    test('detects and ignores individual runs of the same version', () async {
+    test('legacy run numbers do not trigger same-version updates', () async {
       final service = _service(
         githubClient: _jsonClient(_releaseJson(tag: 'v1.0.1-99')),
         version: '1.0.1-98',
       );
-      final update = await service.check(force: true);
-      expect(update?.githubReleaseKey, '1.0.1-99');
-      await service.ignore(update!);
       expect(await service.check(force: true), isNull);
-      final later = _service(
-        githubClient: _jsonClient(_releaseJson(tag: 'v1.0.1-100')),
-        version: '1.0.1-98',
-      );
-      expect((await later.check(force: true))?.githubRun, 100);
     });
 
     test('detects a newer release', () async {

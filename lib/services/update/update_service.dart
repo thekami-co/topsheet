@@ -63,11 +63,7 @@ class UpdateService {
 
   static Future<String?> _defaultInstalledVersion() async {
     try {
-      final info = await PackageInfo.fromPlatform();
-      // GitHub's run number is not the Android versionCode, particularly
-      // for split APKs. Compare the same CI identifier on both sides.
-      const run = int.fromEnvironment('GITHUB_RELEASE_RUN');
-      return run > 0 ? '${info.version}-$run' : info.version;
+      return (await PackageInfo.fromPlatform()).version;
     } catch (_) {
       return null;
     }
@@ -130,16 +126,10 @@ class UpdateService {
     SemanticVersion current,
   ) async {
     final release = await _github.fetchLatest();
-    if (release == null) return null;
-    final newer =
-        release.version.isNewerThan(current) ||
-        (current.build > 0 &&
-            release.version.compareGithubReleaseTo(current) > 0);
-    if (!newer) return null;
+    if (release == null || !release.version.isNewerThan(current)) return null;
 
     final ignored = SemanticVersion.parse(prefs.getString(_ignoredGithubKey));
-    if (ignored != null &&
-        release.version.compareGithubReleaseTo(ignored) <= 0) {
+    if (ignored != null && !release.version.isNewerThan(ignored)) {
       return null;
     }
 
@@ -147,8 +137,6 @@ class UpdateService {
       channel: UpdateChannel.github,
       currentVersion: current.toString(),
       newVersion: release.version.toString(),
-      githubRun: release.version.build > 0 ? release.version.build : null,
-      currentGithubRun: current.build > 0 ? current.build : null,
       notes: release.notes,
       releaseUrl: release.releaseUrl,
       assets: release.assets,
@@ -204,7 +192,7 @@ class UpdateService {
       final prefs = await _prefs();
       switch (update.channel) {
         case UpdateChannel.github:
-          await prefs.setString(_ignoredGithubKey, update.githubReleaseKey);
+          await prefs.setString(_ignoredGithubKey, update.newVersion);
           break;
         case UpdateChannel.playStore:
           final code = update.newVersionCode;

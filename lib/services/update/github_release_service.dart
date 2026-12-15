@@ -65,7 +65,6 @@ class GithubReleaseService {
 
       return GithubRelease(
         version: version,
-        tag: tag,
         notes: notes,
         releaseUrl: releaseUrl,
         assets: List.unmodifiable(assets),

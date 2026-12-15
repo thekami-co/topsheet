@@ -28,13 +28,13 @@ Future<UpdateDialogChoice?> showUpdateDialog(
               const SizedBox(height: 16),
               _VersionRow(
                 label: 'Current version',
-                value: update.currentVersionLabel,
+                value: update.currentVersion,
               ),
               const SizedBox(height: 4),
               _VersionRow(
                 label: 'New version',
                 value: update.channel == UpdateChannel.github
-                    ? update.newVersionLabel
+                    ? update.newVersion
                     : 'Available on Google Play',
               ),
               if (update.hasNotes) ...[
