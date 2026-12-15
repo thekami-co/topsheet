@@ -3,7 +3,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/scheduler.dart';
 
 /// Circular theme switch: the new theme grows out of the tapped control.
 ///
@@ -114,7 +113,9 @@ class _ThemeRevealHostState extends State<ThemeRevealHost>
             as RenderRepaintBoundary?;
     if (boundary == null) return null;
     try {
-      return boundary.toImageSync(MediaQuery.devicePixelRatioOf(context));
+      return boundary.toImageSync(
+        pixelRatio: MediaQuery.devicePixelRatioOf(context),
+      );
     } catch (_) {
       return null;
     }

@@ -17,13 +17,11 @@ class _FakePlay implements PlayUpdateClient {
     this.status,
     this.error,
     this.startResult = true,
-    this.completeResult = true,
   });
 
   PlayUpdateStatus? status;
   Object? error;
   bool startResult;
-  bool completeResult;
   int completes = 0;
 
   @override
@@ -42,7 +40,7 @@ class _FakePlay implements PlayUpdateClient {
   Future<bool> completeFlexibleUpdate() async {
     completes++;
     if (error != null) throw error!;
-    return completeResult;
+    return true;
   }
 }
 
