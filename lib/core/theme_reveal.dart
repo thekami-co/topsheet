@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 
 /// Circular theme switch: the new theme grows out of the tapped control.
 ///
@@ -26,13 +27,19 @@ class ThemeReveal {
 
   /// Runs [change] (which must switch the theme) with a circular reveal
   /// that starts at [origin] (global coordinates).
-  Future<void> run(Offset origin, VoidCallback change) {
+  /// [beforeCapture] lets a control paint its selection in the old theme
+  /// first, so the indicator is visible in both snapshots.
+  Future<void> run(
+    Offset origin,
+    VoidCallback change, {
+    VoidCallback? beforeCapture,
+  }) {
     final host = _host;
     if (host == null) {
       change();
       return Future.value();
     }
-    return host._start(origin, change);
+    return host._start(origin, change, beforeCapture: beforeCapture);
   }
 }
 
@@ -55,8 +62,11 @@ class _ThemeRevealHostState extends State<ThemeRevealHost>
   ui.Image? _old;
   ui.Image? _new;
   Offset _origin = Offset.zero;
-  bool _busy = false;
   bool _running = false;
+
+  /// Identifies the current reveal. A new tap invalidates the previous run so
+  /// an old async continuation can never overwrite the newest selection.
+  int _runId = 0;
 
   @override
   void initState() {
@@ -95,38 +105,81 @@ class _ThemeRevealHostState extends State<ThemeRevealHost>
     }
   }
 
-  void _finish() {
+  /// Synchronous best-effort capture. It lets a tap put the old picture on
+  /// screen and switch the theme in the very same frame instead of waiting
+  /// for an async raster read-back.
+  ui.Image? _captureSync() {
+    final boundary =
+        ThemeReveal.instance._boundaryKey.currentContext?.findRenderObject()
+            as RenderRepaintBoundary?;
+    if (boundary == null) return null;
+    try {
+      return boundary.toImageSync(MediaQuery.devicePixelRatioOf(context));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _clearOverlay() {
     final o = _old;
     final n = _new;
+    _old = null;
+    _new = null;
+    _running = false;
     if (mounted) {
-      setState(() {
-        _old = null;
-        _new = null;
-        _running = false;
-        _busy = false;
-      });
+      setState(() {});
     }
     o?.dispose();
     n?.dispose();
   }
 
-  Future<void> _start(Offset globalOrigin, VoidCallback change) async {
-    if (_busy || _reduced) {
+  void _finish() {
+    _clearOverlay();
+  }
+
+  Future<void> _start(
+    Offset globalOrigin,
+    VoidCallback change, {
+    VoidCallback? beforeCapture,
+  }) async {
+    if (!mounted) {
       change();
       return;
     }
-    _busy = true;
+    if (_reduced) {
+      change();
+      return;
+    }
+
+    // A new selection always wins over a reveal still in flight. Drop the
+    // old overlay (the theme underneath is already the applied one) and
+    // start a fresh reveal from the current state.
+    _runId++;
+    final id = _runId;
+    _c.stop();
+    if (_old != null || _new != null || _running) _clearOverlay();
+
+    if (beforeCapture != null) {
+      beforeCapture();
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || id != _runId) return;
+    }
 
     // 1) Picture of the current (old) theme.
-    final oldImage = await _capture();
-    if (oldImage == null || !mounted) {
-      oldImage?.dispose();
-      _busy = false;
+    var oldImage = _captureSync();
+    if (oldImage == null) {
+      oldImage = await _capture();
+      if (!mounted || id != _runId) {
+        oldImage?.dispose();
+        return;
+      }
+    }
+    if (oldImage == null) {
       change();
       return;
     }
 
-    // 2) Put it on top so the change below is invisible.
+    // 2) Put it on top, then switch the theme underneath in the same frame.
     final box = context.findRenderObject() as RenderBox;
     setState(() {
       _old = oldImage;
@@ -134,27 +187,34 @@ class _ThemeRevealHostState extends State<ThemeRevealHost>
       _origin = box.globalToLocal(globalOrigin);
       _running = true;
     });
-    await WidgetsBinding.instance.endOfFrame;
-    if (!mounted) return;
-
-    // 3) Switch the theme underneath and let it settle.
     change();
     await WidgetsBinding.instance.endOfFrame;
-    await WidgetsBinding.instance.endOfFrame;
-    if (!mounted) return;
+    if (!mounted || id != _runId) return;
 
-    // 4) Picture of the new theme.
-    final newImage = await _capture();
-    if (newImage == null || !mounted) {
-      newImage?.dispose();
+    // 3) Picture of the new theme.
+    var newImage = _captureSync();
+    if (newImage == null) {
+      newImage = await _capture();
+      if (!mounted || id != _runId) {
+        newImage?.dispose();
+        return;
+      }
+    }
+    if (newImage == null) {
       _finish();
       return;
     }
     setState(() => _new = newImage);
 
-    // 5) Grow the circle.
+    // 4) Grow the circle.
     _c.value = 0;
-    await _c.forward();
+    try {
+      await _c.forward().orCancel;
+    } on TickerCanceled {
+      // A newer selection took over; the new run owns the overlay now.
+      return;
+    }
+    if (!mounted || id != _runId) return;
     _finish();
   }
 

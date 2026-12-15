@@ -66,6 +66,13 @@ kotlin {
     }
 }
 
+dependencies {
+    // Official Google Play In-App Updates API. Wrapped by MainActivity's
+    // topsheet/play_update method channel (the pub.dev plugin uses an older
+    // Gradle setup that does not fit this project's AGP 9 toolchain).
+    implementation("com.google.android.play:app-update:2.1.0")
+}
+
 flutter {
     source = "../.."
 }

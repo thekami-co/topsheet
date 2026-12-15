@@ -21,7 +21,9 @@ import '../services/remote_data_service.dart';
 import '../utils/safe_filename.dart';
 import '../widgets/recall_text_field.dart';
 import '../widgets/searchable_picker.dart';
+
 import 'package:hugeicons/hugeicons.dart';
+
 import 'create/create_widgets.dart';
 import 'create/generate_button.dart';
 import 'create/pdf_result_page.dart';
@@ -39,7 +41,6 @@ Duration _motion(BuildContext context, Duration full) {
   }
   return motionTierOf(context) == MotionTier.reduced ? Motion.fast : full;
 }
-
 
 class CreateScreen extends StatefulWidget {
   final Map<String, dynamic>? initialData;
@@ -112,10 +113,15 @@ class _CreateScreenState extends State<CreateScreen>
   bool _bulkUpdate = false;
   final Map<String, String?> _errors = {};
   String? _lastSavedDraft;
+  String? _savedPdfPath;
+  int _courseRevision = 0;
+  bool get _editing =>
+      widget.initialData != null || widget.existingPdfPath != null;
 
   @override
   void initState() {
     super.initState();
+    _savedPdfPath = widget.existingPdfPath;
     WidgetsBinding.instance.addObserver(this);
     for (final c in _textFields.values) {
       c.addListener(_onFieldChanged);
@@ -157,6 +163,7 @@ class _CreateScreenState extends State<CreateScreen>
   }
 
   Map<String, dynamic> _draftJson() => {
+    ..._data.toJson(),
     'deptCode': _data.department?.code,
     'instituteName': _data.instituteName,
     'instituteCode': _data.instituteCode,
@@ -178,6 +185,7 @@ class _CreateScreenState extends State<CreateScreen>
   };
 
   Future<void> _saveDraft() async {
+    if (_editing || _genState == GenState.generating) return;
     final json = _draftJson();
     // Lifecycle transitions fire inactive then paused back-to-back; skip the
     // duplicate write when nothing changed since the last successful save.
@@ -207,17 +215,35 @@ class _CreateScreenState extends State<CreateScreen>
   /// for the network.
   Future<void> _restoreFrom(Map<String, dynamic> draft) async {
     final deptCode = _asInt(draft['deptCode']);
-    final dept = deptCode == null ? null : departmentByCode(deptCode);
+    final storedDept = draft['department'];
+    final dept =
+        (deptCode == null ? null : departmentByCode(deptCode)) ??
+        (storedDept is Map &&
+                storedDept['code'] is int &&
+                storedDept['shortName'] is String &&
+                storedDept['longName'] is String
+            ? Department(
+                code: storedDept['code'] as int,
+                shortName: storedDept['shortName'] as String,
+                longName: storedDept['longName'] as String,
+              )
+            : null);
     if (!mounted) return;
     _bulkUpdate = true;
     setState(() {
-      if (dept != null) _data.department = dept;
+      _courseRevision++;
+      _data.department = dept;
+      _data.subject = null;
       final semester = _asString(draft['semester']);
-      if (semester.isNotEmpty) _data.semester = semester;
-      _data.instituteName =
-          _asString(draft['instituteName'], fallback: _data.instituteName);
-      _data.instituteCode =
-          _asString(draft['instituteCode'], fallback: _data.instituteCode);
+      if (semesters.contains(semester)) _data.semester = semester;
+      _data.instituteName = _asString(
+        draft['instituteName'],
+        fallback: _data.instituteName,
+      );
+      _data.instituteCode = _asString(
+        draft['instituteCode'],
+        fallback: _data.instituteCode,
+      );
       _data.instituteAddress = _asString(
         draft['instituteAddress'],
         fallback: _data.instituteAddress,
@@ -246,29 +272,46 @@ class _CreateScreenState extends State<CreateScreen>
     });
     _bulkUpdate = false;
     final subjectCode = _asInt(draft['subjectCode']);
+    final storedSubject = draft['subject'];
+    if (subjectCode != null &&
+        dept != null &&
+        storedSubject is Map &&
+        storedSubject['code'] == subjectCode &&
+        storedSubject['deptCode'] == dept.code &&
+        _semesterNumber() != null &&
+        storedSubject['semester'] == _semesterNumber() &&
+        storedSubject['name'] is String) {
+      setState(
+        () => _data.subject = Subject(
+          code: subjectCode,
+          name: storedSubject['name'] as String,
+          deptCode: dept.code,
+          semester: _semesterNumber()!,
+        ),
+      );
+      return;
+    }
     if (dept != null && subjectCode != null) {
-      unawaited(_restoreSubject(dept.code, subjectCode, force: true));
+      unawaited(_restoreSubject(dept.code, subjectCode));
     }
   }
 
-  /// Looks the subject up without blocking the form. A draft may replace a
-  /// subject restored from the last picks ([force]); the last picks never
-  /// overwrite one that is already set.
-  Future<void> _restoreSubject(
-    int deptCode,
-    int subjectCode, {
-    bool force = false,
-  }) async {
+  /// Older drafts and library entries only stored a subject code.
+  Future<void> _restoreSubject(int deptCode, int subjectCode) async {
+    final revision = _courseRevision;
+    final semester = _semesterNumber();
+    if (semester == null) return;
     final List<Subject> subjects;
     try {
       subjects = await AppDatabase.instance.subjectsForDeptAndSemester(
         deptCode,
+        semester,
       );
     } catch (_) {
       return;
     }
-    if (!mounted || _data.department?.code != deptCode) return;
-    if (!force && _data.subject != null) return;
+    if (!mounted || revision != _courseRevision || _data.subject != null)
+      return;
     for (final s in subjects) {
       if (s.code == subjectCode) {
         setState(() => _data.subject = s);
@@ -282,7 +325,7 @@ class _CreateScreenState extends State<CreateScreen>
     if (last == null) return;
     final (deptCode, subjectCode, semester) = last;
     final dept = departmentByCode(deptCode);
-    if (dept == null || !mounted) return;
+    if (dept == null || !mounted || !semesters.contains(semester)) return;
     setState(() {
       _data.department = dept;
       _data.semester = semester;
@@ -347,7 +390,7 @@ class _CreateScreenState extends State<CreateScreen>
       labelOf: (i) => i.name,
       subtitleOf: (i) => i.code == null ? '' : 'Code ${i.code}',
     );
-    if (result == null) return;
+    if (result == null || !mounted) return;
     HapticFeedback.selectionClick();
     setState(() {
       _data.instituteName = result.name;
@@ -362,7 +405,9 @@ class _CreateScreenState extends State<CreateScreen>
       await RemoteDataService.instance.ensureDepartments();
       if (!mounted) return;
       if (btebDepartments.isEmpty) {
-        _toast("Couldn't load departments. Check your connection and try again.");
+        _toast(
+          "Couldn't load departments. Check your connection and try again.",
+        );
         return;
       }
     }
@@ -373,10 +418,13 @@ class _CreateScreenState extends State<CreateScreen>
       labelOf: (d) => '${d.longName} (${d.shortName})',
       subtitleOf: (d) => 'Code ${d.code}',
     );
-    if (result == null) return;
+    if (result == null || !mounted) return;
     HapticFeedback.selectionClick();
     setState(() {
-      if (_data.department?.code != result.code) _data.subject = null;
+      if (_data.department?.code != result.code) {
+        _courseRevision++;
+        _data.subject = null;
+      }
       _data.department = result;
       _subjectNote = null;
       _errors.remove('department');
@@ -390,11 +438,14 @@ class _CreateScreenState extends State<CreateScreen>
       items: semesters,
       labelOf: (s) => s,
     );
-    if (result == null) return;
+    if (result == null || !mounted) return;
     HapticFeedback.selectionClick();
     setState(() {
       // A subject from another semester no longer applies.
-      if (_data.semester != result) _data.subject = null;
+      if (_data.semester != result) {
+        _courseRevision++;
+        _data.subject = null;
+      }
       _data.semester = result;
       _subjectNote = null;
       _errors.remove('semester');
@@ -414,6 +465,8 @@ class _CreateScreenState extends State<CreateScreen>
     final dept = _data.department;
     final semNumber = _semesterNumber();
     if (dept == null || semNumber == null || _loadingSubjects) return;
+    final revision = _courseRevision;
+    bool currentCourse() => mounted && revision == _courseRevision;
 
     setState(() {
       _loadingSubjects = true;
@@ -443,6 +496,10 @@ class _CreateScreenState extends State<CreateScreen>
       subjects = <Subject>[];
     }
     if (!mounted) return;
+    if (!currentCourse()) {
+      setState(() => _loadingSubjects = false);
+      return;
+    }
 
     if (subjects.isEmpty) {
       // Does this department have subjects for any semester?
@@ -458,6 +515,7 @@ class _CreateScreenState extends State<CreateScreen>
       if (!mounted) return;
       setState(() {
         _loadingSubjects = false;
+        if (!currentCourse()) return;
         _subjectNoteRetry = !hasAny;
         _subjectNote = hasAny
             ? 'No subjects are listed for ${dept.shortName} \u00b7 ${_data.semester} yet.'
@@ -476,7 +534,7 @@ class _CreateScreenState extends State<CreateScreen>
       labelOf: (s) => s.name,
       subtitleOf: (s) => 'Code ${s.code}',
     );
-    if (result == null || !mounted) return;
+    if (result == null || !currentCourse()) return;
     HapticFeedback.selectionClick();
     setState(() {
       _data.subject = result;
@@ -492,7 +550,7 @@ class _CreateScreenState extends State<CreateScreen>
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     setState(() {
       if (isSubmission) {
         _data.submissionDate = picked;
@@ -509,7 +567,7 @@ class _CreateScreenState extends State<CreateScreen>
     _data.exptName = _exptNameCtrl.text;
     _data.studentName = _studentNameCtrl.text;
     _data.studentIndex = _studentIndexCtrl.text;
-    _data.boardRoll = int.tryParse(_boardRollCtrl.text.trim());
+    _data.boardRoll = _boardRollCtrl.text.trim();
     _data.batch = _batchCtrl.text;
     _data.teacherName = _teacherNameCtrl.text;
     _data.teacherRole = _teacherRoleCtrl.text;
@@ -518,18 +576,23 @@ class _CreateScreenState extends State<CreateScreen>
 
   bool _validate() {
     _errors.clear();
-    String? numberError(TextEditingController c) {
+    String? numberError(TextEditingController c, {bool asInt = false}) {
       final t = c.text.trim();
       if (t.isEmpty) return 'Required';
-      if (int.tryParse(t) == null) return 'Numbers only';
+      if (!isDecimalDigits(t)) return 'Numbers only';
+      if (asInt && int.tryParse(t) == null) return 'Number is too large';
       return null;
     }
 
     if (_data.department == null) _errors['department'] = 'Required';
-    if (_data.semester.isEmpty) _errors['semester'] = 'Required';
-    if (_data.subject == null) _errors['subject'] = 'Required';
+    if (_semesterNumber() == null) _errors['semester'] = 'Required';
+    if (_data.subject == null) {
+      _errors['subject'] = 'Required';
+    } else if (!_data.hasMatchingSubject) {
+      _errors['subject'] = 'Choose a subject for this department and semester';
+    }
 
-    final exptNoError = numberError(_exptNoCtrl);
+    final exptNoError = numberError(_exptNoCtrl, asInt: true);
     if (exptNoError != null) _errors['exptNo'] = exptNoError;
     if (_exptNameCtrl.text.trim().isEmpty) _errors['exptName'] = 'Required';
     if (_data.dateOfExpt == null) _errors['dateOfExpt'] = 'Required';
@@ -586,40 +649,47 @@ class _CreateScreenState extends State<CreateScreen>
       _toast('Fill in the highlighted fields');
       return;
     }
+    final snapshot = TopsheetData.fromJson(_data.toJson());
+    final formData = {
+      ...snapshot.toJson(),
+      'deptCode': snapshot.department!.code,
+      'subjectCode': snapshot.subject!.code,
+    };
+    // Queue the current form before making it read-only. An interruption or
+    // failed PDF/library write must leave the new draft recoverable.
+    final draftSave = _saveDraft();
     setState(() => _genState = GenState.generating);
     final Uint8List bytes;
     try {
-      bytes = await generateTopsheetPdf(_data);
+      bytes = await generateTopsheetPdf(snapshot);
     } catch (_) {
       if (mounted) _toast("Couldn't create the PDF. Please try again.");
       if (mounted) setState(() => _genState = GenState.idle);
       return;
     }
 
-    final displayName = _data.exptName.isEmpty
-        ? (_data.subject?.name ?? 'Topsheet')
-        : '${_data.exptName} \u2014 ${_data.subject?.name ?? ''}';
+    final displayName = '${snapshot.exptName} \u2014 ${snapshot.subject!.name}';
 
     // These are conveniences and must never hide a successfully generated PDF.
     try {
       await RecallStore.instance.rememberAll({
-        'studentName': _data.studentName,
-        'studentIndex': _data.studentIndex,
-        'batch': _data.batch,
-        'teacherName': _data.teacherName,
-        'teacherRole': _data.teacherRole,
-        'teacherDepartment': _data.teacherDepartment,
-        'exptName': _data.exptName,
+        'studentName': snapshot.studentName,
+        'studentIndex': snapshot.studentIndex,
+        'batch': snapshot.batch,
+        'teacherName': snapshot.teacherName,
+        'teacherRole': snapshot.teacherRole,
+        'teacherDepartment': snapshot.teacherDepartment,
+        'exptName': snapshot.exptName,
       });
-      await RecallStore.instance.saveStudentProfile(_data.studentName, {
-        'studentIndex': _data.studentIndex,
-        'boardRoll': _boardRollCtrl.text,
-        'batch': _data.batch,
+      await RecallStore.instance.saveStudentProfile(snapshot.studentName, {
+        'studentIndex': snapshot.studentIndex,
+        'boardRoll': snapshot.boardRoll,
+        'batch': snapshot.batch,
       });
       await RecallStore.instance.rememberLastPicks(
-        deptCode: _data.department!.code,
-        subjectCode: _data.subject!.code,
-        semester: _data.semester,
+        deptCode: snapshot.department!.code,
+        subjectCode: snapshot.subject!.code,
+        semester: snapshot.semester,
       );
     } catch (_) {
       // Suggestions are optional; keep going with the generated document.
@@ -627,35 +697,46 @@ class _CreateScreenState extends State<CreateScreen>
 
     var savedToLibrary = true;
     try {
-      await _saveToRecents(
+      final path = await _saveToRecents(
         bytes,
         displayName.trim(),
-        _draftJson(),
-        replacePath: widget.existingPdfPath,
+        formData,
+        replacePath: _editing ? _savedPdfPath : null,
       );
+      if (_editing) _savedPdfPath = path;
     } catch (_) {
       savedToLibrary = false;
     }
-    try {
-      await RecallStore.instance.clearDraft();
-    } catch (_) {
-      // A stale draft is recoverable; do not fail the generated PDF.
-    }
     if (!mounted) return;
+    if (!savedToLibrary) {
+      await draftSave;
+      if (!mounted) return;
+      setState(() => _genState = GenState.idle);
+      _toast("PDF created, but couldn't save it to your library.");
+      await _showPdfSheet(bytes, displayName.trim());
+      return;
+    }
+
+    if (!_editing) {
+      await draftSave;
+      try {
+        await RecallStore.instance.clearDraft();
+      } catch (_) {
+        // A stale draft is recoverable; do not fail the generated PDF.
+      }
+      if (!mounted) return;
+    }
 
     // Clear per-experiment fields only — teacher/student/dept/batch carry
     // over to the next topsheet.
-    _exptNoCtrl.clear();
-    _exptNameCtrl.clear();
-    setState(() {
+    if (!_editing) {
+      _exptNoCtrl.clear();
+      _exptNameCtrl.clear();
       _data.exptNo = null;
       _data.exptName = '';
       _data.dateOfExpt = null;
       _data.submissionDate = null;
-    });
-
-    if (!savedToLibrary) {
-      _toast("PDF created, but couldn't save it to your library.");
+      _lastSavedDraft = jsonEncode(_draftJson());
     }
     HapticFeedback.mediumImpact();
     setState(() => _genState = GenState.done);
@@ -664,7 +745,7 @@ class _CreateScreenState extends State<CreateScreen>
     if (mounted) await _showPdfSheet(bytes, displayName.trim());
   }
 
-  Future<void> _saveToRecents(
+  Future<String> _saveToRecents(
     Uint8List bytes,
     String name,
     Map<String, dynamic> formData, {
@@ -678,42 +759,44 @@ class _CreateScreenState extends State<CreateScreen>
     final file = File(
       p.join(
         topsheetsDir.path,
-        'topsheet_${DateTime.now().millisecondsSinceEpoch}.pdf',
+        'topsheet_${DateTime.now().microsecondsSinceEpoch}.pdf',
       ),
     );
-    await file.writeAsBytes(bytes);
-    final replaced = replacePath == null
-        ? false
-        : await RecallStore.instance.replaceRecentPdf(
-            oldPath: replacePath,
-            path: file.path,
-            name: name,
-            formData: formData,
-          );
-    final oldPath = replacePath;
-    if (replaced && oldPath != null) {
-      try {
-        final oldFile = File(oldPath);
-        if (oldFile.path != file.path && await oldFile.exists()) {
-          await oldFile.delete();
-        }
-      } catch (_) {
-        // The new entry is already saved; a leftover old file is harmless.
+    List<String> cleanup;
+    try {
+      await file.writeAsBytes(bytes, flush: true);
+      if (replacePath != null) {
+        final replaced = await RecallStore.instance.replaceRecentPdf(
+          oldPath: replacePath,
+          path: file.path,
+          name: name,
+          formData: formData,
+        );
+        if (!replaced) throw StateError('Original PDF no longer in library');
+        cleanup = [replacePath];
+      } else {
+        cleanup = await RecallStore.instance.addRecentPdf(
+          path: file.path,
+          name: name,
+          formData: formData,
+        );
       }
-      return;
+    } catch (_) {
+      await _tryDelete(file.path);
+      rethrow;
     }
-    final dropped = await RecallStore.instance.addRecentPdf(
-      path: file.path,
-      name: name,
-      formData: formData,
-    );
-    for (final path in dropped) {
-      try {
-        final f = File(path);
-        if (await f.exists()) await f.delete();
-      } catch (_) {
-        // Cap cleanup is best-effort; never fail a successfully saved PDF.
-      }
+    for (final path in cleanup) {
+      if (path != file.path) await _tryDelete(path);
+    }
+    return file.path;
+  }
+
+  Future<void> _tryDelete(String path) async {
+    try {
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+    } catch (_) {
+      // Cleanup must not turn a successful save into a failure.
     }
   }
 
@@ -837,6 +920,7 @@ class _CreateScreenState extends State<CreateScreen>
     final filled = courseDone + experimentDone + studentDone + teacherDone;
 
     return PopScope(
+      canPop: _genState != GenState.generating,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) _saveDraft();
       },
@@ -845,238 +929,243 @@ class _CreateScreenState extends State<CreateScreen>
         body: Column(
           children: [
             Expanded(
-              child: SingleChildScrollView(
-                controller: _scrollController,
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    CreateHeader(
-                      subject: _data.subject?.name,
-                      filled: filled,
-                      total: _requiredCount,
-                    ),
-                    AnimatedSize(
-                      duration: _motion(context, Motion.standard),
-                      curve: Motion.standardCurve,
-                      alignment: Alignment.topCenter,
-                      child: _showHint
-                          ? Padding(
-                              padding: const EdgeInsets.only(top: 14),
-                              child: HintBanner(
-                                onDismiss: () {
-                                  RecallStore.instance.markHintSeen();
-                                  setState(() => _showHint = false);
-                                },
-                              ),
-                            )
-                          : const SizedBox(width: double.infinity),
-                    ),
-                    const SizedBox(height: 28),
-                    FormSection(
-                      title: 'Course',
-                      done: courseDone,
-                      total: 3,
-                      children: [
-                        PickerField(
-                          label: 'Institute',
-                          value: _data.instituteName.isEmpty
-                              ? null
-                              : _data.instituteName,
-                          onTap: _pickInstitute,
-                        ),
-                        KeyedSubtree(
-                          key: _fieldKeys['department'],
-                          child: PickerField(
-                            label: 'Department',
-                            value: _data.department == null
-                                ? null
-                                : '${_data.department!.longName} (${_data.department!.shortName})',
-                            errorText: _errors['department'],
-                            onTap: _pickDepartment,
-                          ),
-                        ),
-                        KeyedSubtree(
-                          key: _fieldKeys['semester'],
-                          child: PickerField(
-                            label: 'Semester',
-                            value: _data.semester.isEmpty
-                                ? null
-                                : _data.semester,
-                            errorText: _errors['semester'],
-                            onTap: _pickSemester,
-                          ),
-                        ),
-                        KeyedSubtree(
-                          key: _fieldKeys['subject'],
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              PickerField(
-                                label: 'Subject',
-                                value: _data.subject?.name,
-                                enabled: subjectReady,
-                                disabledHint:
-                                    'Choose department and semester first',
-                                loading: _loadingSubjects,
-                                errorText: _errors['subject'],
-                                onTap: _pickSubject,
-                              ),
-                              if (_subjectNote != null)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 8),
-                                  child: SubjectNote(
-                                    message: _subjectNote!,
-                                    onRetry: _subjectNoteRetry
-                                        ? () => _pickSubject(forceDownload: true)
-                                        : null,
-                                  ),
+              child: AbsorbPointer(
+                absorbing: _genState == GenState.generating,
+                child: SingleChildScrollView(
+                  controller: _scrollController,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      CreateHeader(
+                        subject: _data.subject?.name,
+                        filled: filled,
+                        total: _requiredCount,
+                      ),
+                      AnimatedSize(
+                        duration: _motion(context, Motion.standard),
+                        curve: Motion.standardCurve,
+                        alignment: Alignment.topCenter,
+                        child: _showHint
+                            ? Padding(
+                                padding: const EdgeInsets.only(top: 14),
+                                child: HintBanner(
+                                  onDismiss: () {
+                                    RecallStore.instance.markHintSeen();
+                                    setState(() => _showHint = false);
+                                  },
                                 ),
-                            ],
+                              )
+                            : const SizedBox(width: double.infinity),
+                      ),
+                      const SizedBox(height: 28),
+                      FormSection(
+                        title: 'Course',
+                        done: courseDone,
+                        total: 3,
+                        children: [
+                          PickerField(
+                            label: 'Institute',
+                            value: _data.instituteName.isEmpty
+                                ? null
+                                : _data.instituteName,
+                            onTap: _pickInstitute,
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 32),
-                    FormSection(
-                      title: 'Experiment',
-                      done: experimentDone,
-                      total: 4,
-                      children: [
-                        KeyedSubtree(
-                          key: _fieldKeys['exptNo'],
-                          child: TextField(
-                            controller: _exptNoCtrl,
-                            keyboardType: TextInputType.number,
-                            textInputAction: TextInputAction.next,
-                            decoration: InputDecoration(
-                              labelText: 'Experiment no.',
-                              hintText: 'e.g. 3',
-                              errorText: _errors['exptNo'],
+                          KeyedSubtree(
+                            key: _fieldKeys['department'],
+                            child: PickerField(
+                              label: 'Department',
+                              value: _data.department == null
+                                  ? null
+                                  : '${_data.department!.longName} (${_data.department!.shortName})',
+                              errorText: _errors['department'],
+                              onTap: _pickDepartment,
                             ),
                           ),
-                        ),
-                        KeyedSubtree(
-                          key: _fieldKeys['exptName'],
-                          child: RecallTextField(
-                            field: 'exptName',
-                            label: 'Experiment name',
-                            controller: _exptNameCtrl,
-                            errorText: _errors['exptName'],
-                          ),
-                        ),
-                        KeyedSubtree(
-                          key: _fieldKeys['dateOfExpt'],
-                          child: PickerField(
-                            label: 'Date of experiment',
-                            value: _data.dateOfExpt == null
-                                ? null
-                                : _df.format(_data.dateOfExpt!),
-                            icon: HugeIcons.strokeRoundedCalendar01,
-                            errorText: _errors['dateOfExpt'],
-                            onTap: () => _pickDate(isSubmission: false),
-                          ),
-                        ),
-                        KeyedSubtree(
-                          key: _fieldKeys['submissionDate'],
-                          child: PickerField(
-                            label: 'Submission date',
-                            value: _data.submissionDate == null
-                                ? null
-                                : _df.format(_data.submissionDate!),
-                            icon: HugeIcons.strokeRoundedCalendar01,
-                            errorText: _errors['submissionDate'],
-                            onTap: () => _pickDate(isSubmission: true),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 32),
-                    FormSection(
-                      title: 'Student',
-                      done: studentDone,
-                      total: 4,
-                      children: [
-                        KeyedSubtree(
-                          key: _fieldKeys['studentName'],
-                          child: RecallTextField(
-                            field: 'studentName',
-                            label: 'Student name',
-                            controller: _studentNameCtrl,
-                            errorText: _errors['studentName'],
-                            onSelected: _fillStudentProfile,
-                          ),
-                        ),
-                        KeyedSubtree(
-                          key: _fieldKeys['studentIndex'],
-                          child: RecallTextField(
-                            field: 'studentIndex',
-                            label: 'Student index',
-                            controller: _studentIndexCtrl,
-                            errorText: _errors['studentIndex'],
-                          ),
-                        ),
-                        KeyedSubtree(
-                          key: _fieldKeys['boardRoll'],
-                          child: TextField(
-                            controller: _boardRollCtrl,
-                            keyboardType: TextInputType.number,
-                            textInputAction: TextInputAction.next,
-                            decoration: InputDecoration(
-                              labelText: 'Board roll',
-                              errorText: _errors['boardRoll'],
+                          KeyedSubtree(
+                            key: _fieldKeys['semester'],
+                            child: PickerField(
+                              label: 'Semester',
+                              value: _data.semester.isEmpty
+                                  ? null
+                                  : _data.semester,
+                              errorText: _errors['semester'],
+                              onTap: _pickSemester,
                             ),
                           ),
-                        ),
-                        KeyedSubtree(
-                          key: _fieldKeys['batch'],
-                          child: RecallTextField(
-                            field: 'batch',
-                            label: 'Batch',
-                            controller: _batchCtrl,
-                            errorText: _errors['batch'],
+                          KeyedSubtree(
+                            key: _fieldKeys['subject'],
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                PickerField(
+                                  label: 'Subject',
+                                  value: _data.subject?.name,
+                                  enabled: subjectReady,
+                                  disabledHint:
+                                      'Choose department and semester first',
+                                  loading: _loadingSubjects,
+                                  errorText: _errors['subject'],
+                                  onTap: _pickSubject,
+                                ),
+                                if (_subjectNote != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: SubjectNote(
+                                      message: _subjectNote!,
+                                      onRetry: _subjectNoteRetry
+                                          ? () => _pickSubject(
+                                              forceDownload: true,
+                                            )
+                                          : null,
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 32),
-                    FormSection(
-                      title: 'Teacher',
-                      done: teacherDone,
-                      total: 3,
-                      children: [
-                        KeyedSubtree(
-                          key: _fieldKeys['teacherName'],
-                          child: RecallTextField(
-                            field: 'teacherName',
-                            label: 'Teacher name',
-                            controller: _teacherNameCtrl,
-                            errorText: _errors['teacherName'],
+                        ],
+                      ),
+                      const SizedBox(height: 32),
+                      FormSection(
+                        title: 'Experiment',
+                        done: experimentDone,
+                        total: 4,
+                        children: [
+                          KeyedSubtree(
+                            key: _fieldKeys['exptNo'],
+                            child: TextField(
+                              controller: _exptNoCtrl,
+                              keyboardType: TextInputType.number,
+                              textInputAction: TextInputAction.next,
+                              decoration: InputDecoration(
+                                labelText: 'Experiment no.',
+                                hintText: 'e.g. 3',
+                                errorText: _errors['exptNo'],
+                              ),
+                            ),
                           ),
-                        ),
-                        KeyedSubtree(
-                          key: _fieldKeys['teacherRole'],
-                          child: RecallTextField(
-                            field: 'teacherRole',
-                            label: 'Teacher role',
-                            controller: _teacherRoleCtrl,
-                            errorText: _errors['teacherRole'],
+                          KeyedSubtree(
+                            key: _fieldKeys['exptName'],
+                            child: RecallTextField(
+                              field: 'exptName',
+                              label: 'Experiment name',
+                              controller: _exptNameCtrl,
+                              errorText: _errors['exptName'],
+                            ),
                           ),
-                        ),
-                        KeyedSubtree(
-                          key: _fieldKeys['teacherDepartment'],
-                          child: RecallTextField(
-                            field: 'teacherDepartment',
-                            label: 'Teacher department',
-                            controller: _teacherDeptCtrl,
-                            errorText: _errors['teacherDepartment'],
+                          KeyedSubtree(
+                            key: _fieldKeys['dateOfExpt'],
+                            child: PickerField(
+                              label: 'Date of experiment',
+                              value: _data.dateOfExpt == null
+                                  ? null
+                                  : _df.format(_data.dateOfExpt!),
+                              icon: HugeIcons.strokeRoundedCalendar01,
+                              errorText: _errors['dateOfExpt'],
+                              onTap: () => _pickDate(isSubmission: false),
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
+                          KeyedSubtree(
+                            key: _fieldKeys['submissionDate'],
+                            child: PickerField(
+                              label: 'Submission date',
+                              value: _data.submissionDate == null
+                                  ? null
+                                  : _df.format(_data.submissionDate!),
+                              icon: HugeIcons.strokeRoundedCalendar01,
+                              errorText: _errors['submissionDate'],
+                              onTap: () => _pickDate(isSubmission: true),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 32),
+                      FormSection(
+                        title: 'Student',
+                        done: studentDone,
+                        total: 4,
+                        children: [
+                          KeyedSubtree(
+                            key: _fieldKeys['studentName'],
+                            child: RecallTextField(
+                              field: 'studentName',
+                              label: 'Student name',
+                              controller: _studentNameCtrl,
+                              errorText: _errors['studentName'],
+                              onSelected: _fillStudentProfile,
+                            ),
+                          ),
+                          KeyedSubtree(
+                            key: _fieldKeys['studentIndex'],
+                            child: RecallTextField(
+                              field: 'studentIndex',
+                              label: 'Student index',
+                              controller: _studentIndexCtrl,
+                              errorText: _errors['studentIndex'],
+                            ),
+                          ),
+                          KeyedSubtree(
+                            key: _fieldKeys['boardRoll'],
+                            child: TextField(
+                              controller: _boardRollCtrl,
+                              keyboardType: TextInputType.number,
+                              textInputAction: TextInputAction.next,
+                              decoration: InputDecoration(
+                                labelText: 'Board roll',
+                                errorText: _errors['boardRoll'],
+                              ),
+                            ),
+                          ),
+                          KeyedSubtree(
+                            key: _fieldKeys['batch'],
+                            child: RecallTextField(
+                              field: 'batch',
+                              label: 'Batch',
+                              controller: _batchCtrl,
+                              errorText: _errors['batch'],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 32),
+                      FormSection(
+                        title: 'Teacher',
+                        done: teacherDone,
+                        total: 3,
+                        children: [
+                          KeyedSubtree(
+                            key: _fieldKeys['teacherName'],
+                            child: RecallTextField(
+                              field: 'teacherName',
+                              label: 'Teacher name',
+                              controller: _teacherNameCtrl,
+                              errorText: _errors['teacherName'],
+                            ),
+                          ),
+                          KeyedSubtree(
+                            key: _fieldKeys['teacherRole'],
+                            child: RecallTextField(
+                              field: 'teacherRole',
+                              label: 'Teacher role',
+                              controller: _teacherRoleCtrl,
+                              errorText: _errors['teacherRole'],
+                            ),
+                          ),
+                          KeyedSubtree(
+                            key: _fieldKeys['teacherDepartment'],
+                            child: RecallTextField(
+                              field: 'teacherDepartment',
+                              label: 'Teacher department',
+                              controller: _teacherDeptCtrl,
+                              errorText: _errors['teacherDepartment'],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

@@ -589,14 +589,23 @@ final themePaletteNotifier = ValueNotifier<String>('tokyo_night');
 
 const _kPaletteKey = 'themePalette';
 
+/// Monotonic token so a slow SharedPreferences write from an older tap can
+/// never overwrite the colour the user selected most recently.
+int _paletteWriteGeneration = 0;
+
 Future<void> loadThemePalette() async {
   final prefs = await SharedPreferences.getInstance();
   themePaletteNotifier.value = prefs.getString(_kPaletteKey) ?? 'tokyo_night';
 }
 
 Future<void> applyThemePalette(String id) async {
+  // Update what the UI (and the selected indicator) sees synchronously.
   themePaletteNotifier.value = id;
+  final generation = ++_paletteWriteGeneration;
   final prefs = await SharedPreferences.getInstance();
+  // A newer selection started while we were opening prefs; let that one
+  // write the final value instead of persisting a stale colour.
+  if (generation != _paletteWriteGeneration) return;
   await prefs.setString(_kPaletteKey, id);
 }
 

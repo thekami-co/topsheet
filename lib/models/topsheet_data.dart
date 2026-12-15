@@ -10,7 +10,7 @@ class TopsheetData {
   DateTime? submissionDate;
   String studentName;
   String studentIndex;
-  int? boardRoll;
+  String boardRoll;
   String semester;
   String batch;
   String teacherName;
@@ -30,7 +30,7 @@ class TopsheetData {
     this.submissionDate,
     this.studentName = '',
     this.studentIndex = '',
-    this.boardRoll,
+    this.boardRoll = '',
     this.semester = '',
     this.batch = '',
     this.teacherName = '',
@@ -43,38 +43,38 @@ class TopsheetData {
   });
 
   Map<String, dynamic> toJson() => {
-        'department': department == null
-            ? null
-            : {
-                'shortName': department!.shortName,
-                'longName': department!.longName,
-                'code': department!.code,
-              },
-        'subject': subject == null
-            ? null
-            : {
-                'code': subject!.code,
-                'name': subject!.name,
-                'deptCode': subject!.deptCode,
-                'semester': subject!.semester,
-              },
-        'exptNo': exptNo,
-        'exptName': exptName,
-        'dateOfExpt': dateOfExpt?.toIso8601String(),
-        'submissionDate': submissionDate?.toIso8601String(),
-        'studentName': studentName,
-        'studentIndex': studentIndex,
-        'boardRoll': boardRoll,
-        'semester': semester,
-        'batch': batch,
-        'teacherName': teacherName,
-        'teacherRole': teacherRole,
-        'teacherDepartment': teacherDepartment,
-        'instituteName': instituteName,
-        'instituteCode': instituteCode,
-        'instituteAddress': instituteAddress,
-        'instituteWebsite': instituteWebsite,
-      };
+    'department': department == null
+        ? null
+        : {
+            'shortName': department!.shortName,
+            'longName': department!.longName,
+            'code': department!.code,
+          },
+    'subject': subject == null
+        ? null
+        : {
+            'code': subject!.code,
+            'name': subject!.name,
+            'deptCode': subject!.deptCode,
+            'semester': subject!.semester,
+          },
+    'exptNo': exptNo,
+    'exptName': exptName,
+    'dateOfExpt': dateOfExpt?.toIso8601String(),
+    'submissionDate': submissionDate?.toIso8601String(),
+    'studentName': studentName,
+    'studentIndex': studentIndex,
+    'boardRoll': boardRoll,
+    'semester': semester,
+    'batch': batch,
+    'teacherName': teacherName,
+    'teacherRole': teacherRole,
+    'teacherDepartment': teacherDepartment,
+    'instituteName': instituteName,
+    'instituteCode': instituteCode,
+    'instituteAddress': instituteAddress,
+    'instituteWebsite': instituteWebsite,
+  };
 
   factory TopsheetData.fromJson(Map<String, dynamic> json) {
     final deptJson = json['department'] as Map<String, dynamic>?;
@@ -98,10 +98,12 @@ class TopsheetData {
       exptNo: json['exptNo'] as int?,
       exptName: json['exptName'] as String? ?? '',
       dateOfExpt: DateTime.tryParse(json['dateOfExpt'] as String? ?? ''),
-      submissionDate: DateTime.tryParse(json['submissionDate'] as String? ?? ''),
+      submissionDate: DateTime.tryParse(
+        json['submissionDate'] as String? ?? '',
+      ),
       studentName: json['studentName'] as String? ?? '',
       studentIndex: json['studentIndex'] as String? ?? '',
-      boardRoll: json['boardRoll'] as int?,
+      boardRoll: json['boardRoll']?.toString() ?? '',
       semester: json['semester'] as String? ?? '',
       batch: json['batch'] as String? ?? '',
       teacherName: json['teacherName'] as String? ?? '',
@@ -114,16 +116,24 @@ class TopsheetData {
     );
   }
 
+  bool get hasMatchingSubject {
+    final selected = subject;
+    final index = semesters.indexOf(semester);
+    return selected != null &&
+        index >= 0 &&
+        selected.deptCode == department?.code &&
+        selected.semester == index + 1;
+  }
+
   bool get isComplete =>
-      department != null &&
-      subject != null &&
+      hasMatchingSubject &&
       exptNo != null &&
       exptName.isNotEmpty &&
       dateOfExpt != null &&
       submissionDate != null &&
       studentName.isNotEmpty &&
       studentIndex.isNotEmpty &&
-      boardRoll != null &&
+      isDecimalDigits(boardRoll) &&
       semester.isNotEmpty &&
       batch.isNotEmpty &&
       teacherName.isNotEmpty &&
@@ -131,6 +141,16 @@ class TopsheetData {
       teacherDepartment.isNotEmpty;
 }
 
+final _digits = RegExp(r'^[0-9]+$');
+bool isDecimalDigits(String value) => _digits.hasMatch(value);
+
 const List<String> semesters = [
-  '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th',
+  '1st',
+  '2nd',
+  '3rd',
+  '4th',
+  '5th',
+  '6th',
+  '7th',
+  '8th',
 ];

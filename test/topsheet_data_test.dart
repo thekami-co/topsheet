@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:topsheet/data/departments.dart';
@@ -10,6 +11,18 @@ import 'package:topsheet/pdf/topsheet_pdf.dart';
 import 'package:topsheet/utils/safe_filename.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('pending draft saves are ordered before a clear', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = RecallStore.instance;
+    await Future.wait([
+      store.saveDraft({'exptName': 'Draft'}),
+      store.clearDraft(),
+    ]);
+    expect(await store.loadDraft(), isNull);
+  });
+
   test('replaces a library entry without adding a duplicate', () async {
     SharedPreferences.setMockInitialValues({});
     final store = RecallStore.instance;
@@ -59,7 +72,9 @@ void main() {
     });
 
     expect(await RecallStore.instance.loadDraft(), isNull);
-    expect(await RecallStore.instance.suggestionsFor('teacherName'), ['Teacher']);
+    expect(await RecallStore.instance.suggestionsFor('teacherName'), [
+      'Teacher',
+    ]);
   });
 
   test('sanitizes filenames for share and download', () {
@@ -72,6 +87,13 @@ void main() {
   });
 
   group('TopsheetData JSON round-trip', () {
+    test('migrates numeric rolls and rejects non-decimal values', () {
+      expect(TopsheetData.fromJson({'boardRoll': 123}).boardRoll, '123');
+      expect(isDecimalDigits('00123'), isTrue);
+      expect(isDecimalDigits('-1'), isFalse);
+      expect(isDecimalDigits('0x10'), isFalse);
+    });
+
     test('preserves every field through toJson/fromJson', () {
       final date = DateTime(2026, 8, 22);
       final data = TopsheetData(
@@ -92,7 +114,7 @@ void main() {
         submissionDate: date.add(const Duration(days: 7)),
         studentName: 'Test Student',
         studentIndex: '123456',
-        boardRoll: 654321,
+        boardRoll: '00654321',
         semester: '5th',
         batch: '2022-CST-A',
         teacherName: 'Test Teacher',
@@ -110,7 +132,10 @@ void main() {
       expect(restored.dateOfExpt, date);
       expect(restored.submissionDate, date.add(const Duration(days: 7)));
       expect(restored.studentIndex, '123456');
-      expect(restored.boardRoll, 654321);
+      expect(restored.boardRoll, '00654321');
+      expect(restored.hasMatchingSubject, isTrue);
+      restored.semester = '6th';
+      expect(restored.hasMatchingSubject, isFalse);
       expect(restored.teacherDepartment, 'CST');
     });
 
@@ -126,6 +151,15 @@ void main() {
   });
 
   group('generateTopsheetPdf', () {
+    test('embeds shaped Bengali text as a PDF image', () async {
+      final font = FontLoader('NotoSansBengali')
+        ..addFont(rootBundle.load('assets/fonts/NotoSansBengali-Variable.ttf'));
+      await font.load();
+      final bytes = await generateTopsheetPdf(
+        TopsheetData(exptName: 'বাংলা পরীক্ষণ', studentName: 'শ্রেয়া'),
+      );
+      expect(latin1.decode(bytes), matches(RegExp(r'/Subtype\s*/Image\b')));
+    });
     // Exercises the isolate path end-to-end: snapshot crossing the
     // isolate boundary must be primitive-only and produce valid PDF bytes.
     test('produces a non-empty PDF on a background isolate', () async {
@@ -165,7 +199,7 @@ void main() {
           submissionDate: DateTime(2026, 8, 29),
           studentName: long,
           studentIndex: '123456',
-          boardRoll: 654321,
+          boardRoll: '654321',
           semester: '5th',
           batch: '2022-CST-A',
           teacherName: long,

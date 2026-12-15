@@ -74,11 +74,15 @@ flutter:
   assets:
     - assets/images/thekami_logo.png
     - assets/images/topsheet_logo.png
+    - assets/fonts/OFL-NotoSansBengali.txt
 
   fonts:
     - family: Inter
       fonts:
         - asset: assets/fonts/Inter-Variable.ttf
+    - family: NotoSansBengali
+      fonts:
+        - asset: assets/fonts/NotoSansBengali-Variable.ttf
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

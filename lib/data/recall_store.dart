@@ -41,8 +41,8 @@ class RecallStore {
       if (value.isEmpty) continue;
       final key = 'recall_${entry.key}';
       final raw = prefs.getString(key);
-      final existing = _decodeList(raw)?.whereType<String>().toList() ??
-          <String>[];
+      final existing =
+          _decodeList(raw)?.whereType<String>().toList() ?? <String>[];
       existing.remove(value);
       existing.insert(0, value);
       if (existing.length > _maxSuggestions) existing.removeLast();
@@ -53,14 +53,21 @@ class RecallStore {
   Future<void> clearAll() async {
     final prefs = await SharedPreferences.getInstance();
     final keys = prefs.getKeys().where(
-          (k) => k.startsWith('recall_') || k.startsWith('lastPick_') || k == 'studentProfiles',
-        );
+      (k) =>
+          k.startsWith('recall_') ||
+          k.startsWith('lastPick_') ||
+          k == 'studentProfiles',
+    );
     await Future.wait(keys.map(prefs.remove));
   }
 
   // Last-used dept/subject/semester picks, so the picker screens preselect
   // instead of forcing a re-tap every topsheet.
-  Future<void> rememberLastPicks({required int deptCode, required int subjectCode, required String semester}) async {
+  Future<void> rememberLastPicks({
+    required int deptCode,
+    required int subjectCode,
+    required String semester,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('lastPick_dept', deptCode);
     await prefs.setInt('lastPick_subject', subjectCode);
@@ -88,29 +95,39 @@ class RecallStore {
 
   // In-progress form, saved whenever the app is backgrounded so a user who
   // gets interrupted mid-fill doesn't lose everything on next open.
-  Future<void> saveDraft(Map<String, dynamic> json) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('draft', jsonEncode(json));
+  Future<void> _draftWrites = Future.value();
+
+  Future<void> _writeDraft(Future<bool> Function(SharedPreferences) write) {
+    final operation = _draftWrites.then((_) async {
+      final prefs = await SharedPreferences.getInstance();
+      if (!await write(prefs)) throw StateError('Could not write draft');
+    });
+    _draftWrites = operation.catchError((Object _) {});
+    return operation;
   }
 
+  Future<void> saveDraft(Map<String, dynamic> json) =>
+      _writeDraft((prefs) => prefs.setString('draft', jsonEncode(json)));
+
   Future<Map<String, dynamic>?> loadDraft() async {
+    await _draftWrites;
     final prefs = await SharedPreferences.getInstance();
     return _decodeMap(prefs.getString('draft'));
   }
 
-  Future<void> clearDraft() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('draft');
-  }
+  Future<void> clearDraft() => _writeDraft((prefs) => prefs.remove('draft'));
 
   // Per-student profile, keyed by name, so picking a remembered name
   // autofills their index/roll/batch instead of just the name field.
-  Future<void> saveStudentProfile(String name, Map<String, String> fields) async {
+  Future<void> saveStudentProfile(
+    String name,
+    Map<String, String> fields,
+  ) async {
     final key = name.trim().toLowerCase();
     if (key.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
-    final all = _decodeMap(prefs.getString('studentProfiles')) ??
-        <String, dynamic>{};
+    final all =
+        _decodeMap(prefs.getString('studentProfiles')) ?? <String, dynamic>{};
     all[key] = fields;
     await prefs.setString('studentProfiles', jsonEncode(all));
   }
@@ -179,7 +196,7 @@ class RecallStore {
     while (list.length > _maxRecentPdfs) {
       dropped.add(list.removeLast()['path'] as String);
     }
-    await prefs.setString('recentPdfs', jsonEncode(list));
+    await _writeRecentPdfs(prefs, list);
     return dropped;
   }
 
@@ -201,7 +218,7 @@ class RecallStore {
       'generatedAt': DateTime.now().toIso8601String(),
       'formData': formData,
     };
-    await prefs.setString('recentPdfs', jsonEncode(list));
+    await _writeRecentPdfs(prefs, list);
     return true;
   }
 
@@ -233,7 +250,11 @@ class RecallStore {
     await prefs.setString('profile_instituteCode', instituteCode ?? '');
     await prefs.setString('profile_instituteAddress', instituteAddress ?? '');
     await prefs.setString('profile_instituteWebsite', instituteWebsite ?? '');
-    if (deptCode == null) { await prefs.remove('profile_deptCode'); } else { await prefs.setInt('profile_deptCode', deptCode); }
+    if (deptCode == null) {
+      await prefs.remove('profile_deptCode');
+    } else {
+      await prefs.setInt('profile_deptCode', deptCode);
+    }
     await prefs.setString('profile_semester', semester);
     await prefs.setBool('onboardingComplete', true);
   }
@@ -278,7 +299,20 @@ class RecallStore {
     final prefs = await SharedPreferences.getInstance();
     final list = await recentPdfs();
     list.removeWhere((e) => e['path'] == path);
-    await prefs.setString('recentPdfs', jsonEncode(list));
+    await _writeRecentPdfs(prefs, list);
+  }
+
+  Future<void> _writeRecentPdfs(
+    SharedPreferences prefs,
+    List<Map<String, dynamic>> list,
+  ) async {
+    try {
+      if (await prefs.setString('recentPdfs', jsonEncode(list))) return;
+    } catch (_) {
+      // SharedPreferences updates its memory cache before the platform write.
+    }
+    await prefs.reload();
+    throw StateError('Could not save the PDF library');
   }
 }
 

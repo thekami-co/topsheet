@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:hugeicons/hugeicons.dart';
 
 import '../../core/app_themes.dart';
-import '../../core/motion.dart';
 import '../../core/theme_reveal.dart';
 import '../../widgets/pressable.dart';
 
@@ -20,13 +19,42 @@ class ThemeEntry {
 }
 
 /// Grid of round swatches, evenly spaced; columns adapt to the width.
-class ThemeGrid extends StatelessWidget {
-  static const _minCellW = 72.0;
-
+class ThemeGrid extends StatefulWidget {
   final List<ThemeEntry> entries;
   final String current;
 
   const ThemeGrid({super.key, required this.entries, required this.current});
+
+  @override
+  State<ThemeGrid> createState() => _ThemeGridState();
+}
+
+class _ThemeGridState extends State<ThemeGrid> {
+  static const _minCellW = 72.0;
+
+  String? _pendingSelection;
+  int _selectionRequest = 0;
+
+  String get _selectedId => _pendingSelection ?? widget.current;
+
+  Future<void> _select(String id, Offset origin) async {
+    if (id == _selectedId) return;
+    final request = ++_selectionRequest;
+    HapticFeedback.selectionClick();
+    try {
+      await ThemeReveal.instance.run(
+        origin,
+        () => applyThemePalette(id),
+        beforeCapture: () => setState(() => _pendingSelection = id),
+      );
+    } finally {
+      if (mounted &&
+          request == _selectionRequest &&
+          _pendingSelection != null) {
+        setState(() => _pendingSelection = null);
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -37,19 +65,15 @@ class ThemeGrid extends StatelessWidget {
         return Wrap(
           runSpacing: 10,
           children: [
-            for (final e in entries)
+            for (final e in widget.entries)
               SizedBox(
                 width: cellW,
                 height: _ThemeSwatch.size,
                 child: Center(
                   child: _ThemeSwatch(
                     entry: e,
-                    selected: e.id == current,
-                    onTap: (origin) {
-                      if (e.id == current) return;
-                      HapticFeedback.selectionClick();
-                      ThemeReveal.instance.run(origin, () => applyThemePalette(e.id));
-                    },
+                    selected: e.id == _selectedId,
+                    onTap: (origin) => _select(e.id, origin),
                   ),
                 ),
               ),
@@ -79,8 +103,6 @@ class _ThemeSwatch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = entry.colors;
-    final reduced = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    final dur = reduced ? Duration.zero : Motion.standard;
     final gap = Theme.of(context).scaffoldBackgroundColor;
 
     void tap() {
@@ -89,6 +111,7 @@ class _ThemeSwatch extends StatelessWidget {
     }
 
     return Semantics(
+      key: ValueKey('theme-swatch-${entry.id}'),
       button: true,
       selected: selected,
       label: entry.name,
@@ -101,9 +124,9 @@ class _ThemeSwatch extends StatelessWidget {
           pressedScale: 0.92,
           child: Stack(
             children: [
-              AnimatedContainer(
-                duration: dur,
-                curve: Motion.standardCurve,
+              // Keep the indicator static so both reveal snapshots capture
+              // the final ring and checkmark, not a half-finished transition.
+              Container(
                 width: size,
                 height: size,
                 padding: const EdgeInsets.all(3),
@@ -123,14 +146,12 @@ class _ThemeSwatch extends StatelessWidget {
                   ),
                 ),
               ),
-              Positioned(
-                right: 0,
-                bottom: 0,
-                child: AnimatedScale(
-                  scale: selected ? 1 : 0,
-                  duration: dur,
-                  curve: Motion.standardCurve,
+              if (selected)
+                Positioned(
+                  right: 0,
+                  bottom: 0,
                   child: Container(
+                    key: ValueKey('theme-check-${entry.id}'),
                     width: 20,
                     height: 20,
                     alignment: Alignment.center,
@@ -146,7 +167,6 @@ class _ThemeSwatch extends StatelessWidget {
                     ),
                   ),
                 ),
-              ),
             ],
           ),
         ),

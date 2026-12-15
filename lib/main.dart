@@ -12,6 +12,7 @@ import 'data/recall_store.dart';
 import 'services/remote_data_service.dart';
 import 'screens/library_screen.dart';
 import 'screens/onboarding_screen.dart';
+import 'screens/update/update_prompt.dart';
 
 /* Hallmark · genre: dark-premium · macrostructure: Workbench
  * design-system: design.md · designed-as-app
@@ -214,7 +215,7 @@ class TopsheetApp extends StatelessWidget {
                       child: ThemeRevealHost(child: child!),
                     );
                   },
-                  home: const _StartupGate(),
+                  home: const UpdatePrompt(child: _StartupGate()),
                 );
               },
             );
